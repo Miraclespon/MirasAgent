@@ -1,4 +1,5 @@
 import os
+import threading
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -30,3 +31,20 @@ MEMORY_DIR.mkdir(exist_ok=True)
 MEMORY_INDEX = MEMORY_DIR / "MEMORY.md"
 MEMORY_TYPES = ["user", "feedback", "project", "reference"]
 CONSOLIDATE_THRESHOLD = 10
+
+# -------------------------task-------------------
+TASKS_DIR = WORKDIR / ".tasks"
+TASKS_DIR.mkdir(exist_ok=True)
+
+# background task
+_bg_counter = 0
+background_tasks: dict[str, dict] = {}   # bg_id → {tool_use_id, command, status}
+background_results: dict[str, str] = {}   # bg_id → output
+background_lock = threading.Lock()
+
+# -------------------multi-agent-------------------
+MAILBOX_DIR = WORKDIR / ".mailbox"
+MAILBOX_DIR.mkdir(exist_ok=True)
+# Track spawned teammates
+active_teammates: dict[str, bool] = {}
+_SUB_TOOL_NAMES = {"bash", "read_file", "write_file", "edit_file", "glob", "send_message"}

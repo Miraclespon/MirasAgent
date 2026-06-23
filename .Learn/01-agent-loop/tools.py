@@ -3,8 +3,7 @@ import json
 import subprocess
 from pathlib import Path
 from langchain_core.tools import tool
-from config import WORKDIR
-
+from config import WORKDIR,_SUB_TOOL_NAMES
 
 
 def safe_path(path_str: str) -> Path:
@@ -15,7 +14,7 @@ def safe_path(path_str: str) -> Path:
 
 
 @tool("bash", description="Run a shell command.")
-def run_bash(command: str) -> str:
+def run_bash(command: str, run_in_background: bool = False) -> str:
     try:
         r = subprocess.run(command, shell=True, cwd=WORKDIR,
                            capture_output=True, text=True, timeout=120,
@@ -127,7 +126,14 @@ def run_todo_write(todos: list) -> str:
 # ---------------------------------------------------------------------------
 
 import skills
-from subagent import spawn_subagent
+from subagent import run_subagent
+
+@tool("subagent")
+def spawn_subagent(description: str) -> str:
+    """Launch a subagent for a complex subtask. Returns only the final conclusion."""
+    tools = [t for t in TOOLS if t["name"] in _SUB_TOOL_NAMES]
+    handlers = {name: TOOL_HANDLERS[name] for name in _SUB_TOOL_NAMES}
+    return run_subagent(description, tools, handlers)
 
 
 @tool("load_skill")
@@ -142,9 +148,95 @@ def _compact(focus: str = "") -> str:
     return "[Compacted]"
 
 
+# ------------------Task Tools ----------------
+from task import create_task, list_tasks, get_task, complete_task, claim_task
+
+
+@tool("create_task", description="Create a new task with optional blockedBy dependencies.")
+def run_create_task(subject: str, description: str = "",
+                    blockedBy: list[str] | None = None) -> str:
+    task = create_task(subject, description, blockedBy)
+    deps = f" (blockedBy: {', '.join(blockedBy)})" if blockedBy else ""
+    print(f"  \033[34m[create] {task.subject}{deps}\033[0m")
+    return f"Created {task.id}: {task.subject}{deps}"
+
+
+@tool("list_tasks", description="List all tasks with status, owner, and dependencies.")
+def run_list_tasks() -> str:
+    tasks = list_tasks()
+    if not tasks:
+        return "No tasks. Use create_task to add some."
+    lines = []
+    for t in tasks:
+        icon = {"pending": "○", "in_progress": "●",
+                "completed": "✓"}.get(t.status, "?")
+        deps = f" (blockedBy: {', '.join(t.blockedBy)})" if t.blockedBy else ""
+        owner = f" [{t.owner}]" if t.owner else ""
+        lines.append(f"  {icon} {t.id}: {t.subject} "
+                     f"[{t.status}]{owner}{deps}")
+    return "\n".join(lines)
+
+
+@tool("get_task", description="Get full details of a specific task by ID.")
+def run_get_task(task_id: str) -> str:
+    try:
+        return get_task(task_id)
+    except FileNotFoundError:
+        return f"Error: Task {task_id} not found"
+
+
+@tool("claim_task", description="Claim a pending task. Sets owner, changes status to in_progress.")
+def run_claim_task(task_id: str) -> str:
+    return claim_task(task_id, owner="agent")
+
+
+@tool("complete_task", description="Complete an in-progress task. Reports unblocked downstream tasks.")
+def run_complete_task(task_id: str) -> str:
+    return complete_task(task_id)
+
+
+# ------------------Multi Agents Tools ----------------
+from mutil_agent import BUS, spawn_teammate_thread
+
+
+@tool("spawn_teammate", description="Spawn a teammate agent in a background thread.")
+def run_spawn_teammate(name: str, role: str, prompt: str) -> str:
+    tools = [t for t in TOOLS if t["name"] in _SUB_TOOL_NAMES]
+    handlers = {name: TOOL_HANDLERS[name] for name in _SUB_TOOL_NAMES}
+    return spawn_teammate_thread(name, role, prompt, tools, handlers)
+
+
+@tool("send_message", description="Send a message to a teammate via MessageBus.")
+def run_send_message(to: str, content: str) -> str:
+    BUS.send("lead", to, content)
+    return f"Sent to {to}"
+
+
+@tool("check_inbox", description="Check Lead's inbox for teammate messages.")
+def run_check_inbox() -> str:
+    msgs = BUS.read_inbox("lead")
+    if not msgs:
+        return "(inbox empty)"
+    lines = []
+    for m in msgs:
+        lines.append(f"  [{m['from']}] {m['content'][:200]}")
+    return "\n".join(lines)
+
+
 _ALL_TOOLS = [
+    # base tools
     run_bash, run_read, run_write, run_edit, run_glob,
-    run_todo_write, spawn_subagent, _load_skill, _compact,
+    run_todo_write,
+    # skill tools
+    _load_skill,
+    # context tools
+    _compact,
+    # task tools
+    run_create_task, run_list_tasks, run_get_task, run_claim_task, run_complete_task,
+    # subagent tools
+    spawn_subagent,
+    # multi agent tools
+    run_spawn_teammate, run_send_message, run_check_inbox,
 ]
 
 

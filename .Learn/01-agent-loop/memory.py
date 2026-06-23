@@ -5,6 +5,16 @@ import time
 from config import *
 
 
+def _read_text_safe(path: Path) -> str:
+    """读取文本文件，依次尝试 UTF-8 → GBK → GB2312 → latin-1。"""
+    for enc in ("utf-8", "gbk", "gb2312", "latin-1"):
+        try:
+            return path.read_text(encoding=enc)
+        except (UnicodeDecodeError, LookupError):
+            continue
+    return path.read_text(encoding="latin-1")  # 兜底，绝不会失败
+
+
 def extract_text(content) -> str:
     if not isinstance(content, list): return str(content)
     return "\n".join(getattr(b, "text", "") for b in content if getattr(b, "type", None) == "text")
@@ -34,7 +44,7 @@ def _rebuild_index():
     for f in sorted(MEMORY_DIR.glob("*.md")):
         if f.name == "MEMORY.md":
             continue
-        raw = f.read_text()
+        raw = _read_text_safe(f)
         # 解析元数据
         meta, body = _parse_frontmatter(raw)
         name = meta.get("name", f.stem)
@@ -42,7 +52,7 @@ def _rebuild_index():
         # 添加索引
         lines.append(f"- [{name}]({f.name}) — {desc}")
     # 写入索引文件
-    MEMORY_INDEX.write_text("\n".join(lines) + "\n" if lines else "")
+    MEMORY_INDEX.write_text("\n".join(lines) + "\n" if lines else "", encoding='utf-8')
 
 
 # 写入新记忆并自动重建索引
@@ -51,7 +61,8 @@ def write_memory_file(name, mem_type, description, body):
     slug = name.lower().replace(" ", "-")
     filepath = MEMORY_DIR / f"{slug}.md"
     filepath.write_text(
-        f"---\nname: {name}\ndescription: {description}\ntype: {mem_type}\n---\n\n{body}\n"
+        f"---\nname: {name}\ndescription: {description}\ntype: {mem_type}\n---\n\n{body}\n",
+        encoding='utf-8'
     )
     # 重建索引
     _rebuild_index()
@@ -61,7 +72,7 @@ def write_memory_file(name, mem_type, description, body):
 def read_memory_index() -> str:
     if not MEMORY_INDEX.exists():
         return ""
-    text = MEMORY_INDEX.read_text().strip()
+    text = _read_text_safe(MEMORY_INDEX).strip()
     return text if text else ""
 
 
@@ -71,7 +82,7 @@ def read_memory_file(filename: str) -> str | None:
     path = MEMORY_DIR / filename
     if not path.exists():
         return None
-    return path.read_text()
+    return _read_text_safe(path)
 
 
 def list_memory_files() -> list[dict]:
@@ -80,7 +91,7 @@ def list_memory_files() -> list[dict]:
     for f in sorted(MEMORY_DIR.glob("*.md")):
         if f.name == "MEMORY.md":
             continue
-        raw = f.read_text()
+        raw = _read_text_safe(f)
         meta, body = _parse_frontmatter(raw)
         result.append({
             "filename": f.name,

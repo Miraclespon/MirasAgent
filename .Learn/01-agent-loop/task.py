@@ -1,0 +1,180 @@
+import json
+import threading
+import time
+import random
+from pathlib import Path
+from config import TASKS_DIR
+
+from attr import dataclass, asdict
+
+"""
+状态机: 两个动作，三个状态
+        pending ──claim──→ in_progress ──complete──→ completed
+这里的 claim / complete 是动作，pending / in_progress / completed 是状态：
+
+- claim_task: pending → in_progress。设置 owner，开始工作。
+- complete_task: in_progress → completed。把任务标记为完成，并解锁下游。
+CC 没有 in_progress → pending 的 release 路径。如果 teammate 终止或 shutdown，CC 会把它未完成的任务 unassign（清除 owner），并将 status 重置为 pending，方便其他 agent 重新认领。教学版省略了这一恢复路径。
+
+"""
+
+
+@dataclass
+class Task:
+    id: str
+    subject: str
+    description: str
+    status: str  # pending | in_progress | completed
+    owner: str | None  # Agent 名（多 Agent 场景）
+    blockedBy: list[str]  # 依赖的任务 ID 列表
+
+
+def _task_path(task_id: str) -> Path:
+    return TASKS_DIR / f"{task_id}.json"
+
+
+def load_task(task_id: str) -> Task:
+    return Task(**json.loads(_task_path(task_id).read_text()))
+
+
+def save_task(task: Task):
+    _task_path(task.id).write_text(json.dumps(asdict(task), indent=2))
+
+
+def get_task(task_id: str) -> str:
+    task = load_task(task_id)
+    return json.dumps(asdict(task), indent=2)
+
+
+def list_tasks() -> list[Task]:
+    return [Task(**json.loads(p.read_text()))
+            for p in sorted(TASKS_DIR.glob("task_*.json"))]
+
+
+def can_start(task_id: str) -> bool:
+    """
+    一个任务只能在它的 blockedBy 全部 completed 之后才能开始：
+    即：查看前置任务是否都已经完成
+    """
+    task = load_task(task_id)
+    for dep_id in task.blockedBy:
+        if not _task_path(dep_id).exists():
+            return False  # 缺失依赖
+        dep = load_task(dep_id)
+        if dep.status != "completed":
+            return False
+    return True
+
+
+def claim_task(task_id: str, owner: str = "agent") -> str:
+    """
+    Agent 开始做一个任务时，调用 claim_task：设置 owner，
+    状态从 pending → in_progress。owner 字段记录谁在做这个任务，
+    多 Agent 场景下防止重复认领：
+    """
+    task = load_task(task_id)
+    # 任务只能从 pending 状态开始
+    if task.status != "pending":
+        return f"Task {task_id} is {task.status}, cannot claim"
+    # 任务依赖检查，查看前置任务是否完成
+    if not can_start(task_id):
+        deps = [d for d in task.blockedBy
+                if load_task(d).status != "completed"]
+        return f"Blocked by: {deps}"
+    # 认领任务并更新状态
+    task.owner = owner
+    task.status = "in_progress"
+    save_task(task)
+    return f"Claimed {task_id} ({task.subject})"
+
+
+def complete_task(task_id: str) -> str:
+    """任务做完后，设为 completed。同时扫描所有其他任务，找出刚刚被解锁的下游任务："""
+    task = load_task(task_id)
+    task.status = "completed"
+    save_task(task)
+    # 找出被解锁的下游任务
+    unblocked = [t.subject for t in list_tasks()
+                 if t.status == "pending" and t.blockedBy and can_start(t.id)]
+    msg = f"Completed {task_id} ({task.subject})"
+    if unblocked:
+        msg += f"\nUnblocked: {', '.join(unblocked)}"
+    return msg
+
+
+def create_task(subject: str, description: str = "",
+                blockedBy: list[str] | None = None) -> Task:
+    task = Task(
+        id=f"task_{int(time.time())}_{random.randint(0, 9999):04d}",
+        subject=subject,
+        description=description,
+        status="pending",
+        owner=None,
+        blockedBy=blockedBy or [],
+    )
+    save_task(task)
+    return task
+
+
+# ------------------------------------------------------------
+#                       后台运行
+
+from config import _bg_counter,background_tasks,background_results,background_lock
+def is_slow_operation(tool_name: str, tool_input: dict) -> bool:
+    """Fallback heuristic: commands likely to take > 30s."""
+    if tool_name != "bash":
+        return False
+    cmd = tool_input.get("command", "").lower()
+    slow_keywords = ["install", "build", "test", "deploy", "compile",
+                     "docker build", "pip install", "npm install",
+                     "cargo build", "pytest", "make"]
+    return any(kw in cmd for kw in slow_keywords)
+
+def should_run_background(tool_name: str, tool_input: dict) -> bool:
+    """Model explicit request takes priority; fallback to heuristic."""
+    if tool_input.get("run_in_background"):
+        return True
+    return is_slow_operation(tool_name, tool_input)
+
+
+def start_background_task(block) -> str:
+    """Run tool in a daemon thread. Returns background task ID."""
+    global _bg_counter
+    _bg_counter += 1
+    bg_id = f"bg_{_bg_counter:04d}"
+
+    def worker():
+        from utils import execute_tool
+        result = execute_tool(block)
+        with background_lock:
+            background_tasks[bg_id]["status"] = "completed"
+            background_results[bg_id] = result
+
+    with background_lock:
+        background_tasks[bg_id] = {
+            "tool_use_id": block.id,
+            "command": block.input.get("command", ""),
+            "status": "running",
+        }
+    thread = threading.Thread(target=worker, daemon=True)
+    thread.start()
+    return bg_id
+
+def collect_background_results() -> list[str]:
+    """Collect completed results as task_notification messages."""
+    with background_lock:
+        ready_ids = [bid for bid, task in background_tasks.items()
+                     if task["status"] == "completed"]
+    notifications = []
+    for bg_id in ready_ids:
+        with background_lock:
+            task = background_tasks.pop(bg_id)
+            output = background_results.pop(bg_id, "")
+        notifications.append(
+            f"<task_notification>\n"
+            f"  <task_id>{bg_id}</task_id>\n"
+            f"  <status>completed</status>\n"
+            f"  <command>{task['command']}</command>\n"
+            f"  <summary>{output[:200]}</summary>\n"
+            f"</task_notification>")
+    return notifications

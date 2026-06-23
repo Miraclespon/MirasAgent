@@ -1,71 +1,63 @@
 import json
 
 from skills import list_skills
+from memory import read_memory_index
+from tools import TOOLS
 from config import *
+from tools import TOOLS
 
-
-# 1. 不再把 system prompt 写成一整段固定字符串
-# 2. 而是先拆成多个“可组合的片段”
-# 3. 再根据运行时上下文决定当前应当拼接哪些片段
-
+# -------------------------------------
+# Prompt = 可组合的片段模板
+#   不再把 system prompt 写成一整段固定字符串，而是先拆成多个"可组合的片段"，
+#   再根据运行时上下文决定当前应当拼接哪些片段。
+#   get_system_prompt() 带进程内缓存，同一个 context 不重复拼接。
+# ------------------------------------
 
 PROMPT_SECTIONS = {
     "identity": (
         "You are a coding agent. "
-        "Act directly on the task, keep answers concise, and prefer execution over explanation."
+        "Act directly on the task, keep answers concise, and prefer execution over explanation.\n"
+        "Relevant memories are injected below. Respect user preferences from memory.\n"
+        "When the user says 'remember' or expresses a clear preference, extract it as a memory."
     ),
 
     "workspace": f"Working directory: {WORKDIR}",
 
-    "skills": (
-        f"Skills available:\n{SKILLS_DIR}\n"
-        "Use load_skill to get full details when needed."
-    ),
+    "skills": "Skills available:\n{skills_catalog}",
 
-    "tools": f"Enabled tools: {enabled_tools}",
+    "tools": "Enabled tools: {enabled_tools}",
 
     "memory": "Relevant memories:\n{memories}",
 }
 
 
-def _load_memory_index() -> str:
-    """读取 memory 索引文件内容。
-
-    这里读取的是 `.memory/MEMORY.md`，它通常只保存一份轻量索引，
-    适合放进 system prompt。若文件不存在或内容为空，则返回空字符串。
-    """
-    if not MEMORY_INDEX.exists():
-        return ""
-    content = MEMORY_INDEX.read_text(encoding="utf-8").strip()
-    return content if content else ""
-
-
 def update_context(context: dict | None = None, messages: list | None = None) -> dict:
-    context = dict(context or {})
+    """根据当前运行环境，收集构建 system prompt 所需的所有上下文变量。"""
+    context = dict(context or {})  # 复制一份，避免修改调用方传入的 dict
+
     return {
         "workspace": str(WORKDIR),
-        "skills": list_skills(),
-        "memories": _load_memory_index(),
-        "enabled_tools": context.get("enabled_tools", []),
+        "skills_catalog": list_skills(),
+        "memories": read_memory_index(),
+        "enabled_tools": context.get("enabled_tools", [t["name"] for t in TOOLS]),
     }
 
 
 def assemble_system_prompt(context: dict) -> str:
-    """
-    根据 context 选择并拼接最终的 system prompt。
-    """
+    """根据 context 选择并拼接最终的 system prompt。"""
     sections = []
 
-    # 1. 恒定 section：身份、工作目录、skills 摘要
+    # 恒定 section：身份、工作目录、skill 摘要
     sections.append(PROMPT_SECTIONS["identity"])
     sections.append(PROMPT_SECTIONS["workspace"])
-    sections.append(
-        PROMPT_SECTIONS["skills"].format(
-            skills_catalog=context.get("skills_catalog", "")
-        )
-    )
 
-    # 2. 可选 section：只有 context 明确给出 enabled_tools 时才展示
+    skills_catalog = context.get("skills_catalog", "")
+    if skills_catalog:
+        sections.append(
+            PROMPT_SECTIONS["skills"].format(skills_catalog=skills_catalog)
+        )
+
+    # 可选 section：只有 context 明确给出了工具列表时才追加
     enabled_tools = context.get("enabled_tools", [])
     if enabled_tools:
         sections.append(
@@ -74,37 +66,42 @@ def assemble_system_prompt(context: dict) -> str:
             )
         )
 
-    # 3. 可选 section：只有 memory 索引真实存在且有内容时才注入
+    # 可选 section：只有 memory 索引非空时才追加，避免注入无意义的空块
     memories = context.get("memories", "")
     if memories:
         sections.append(PROMPT_SECTIONS["memory"].format(memories=memories))
 
+    # 用两个换行连接各片段，保持可读性
     return "\n\n".join(sections)
 
-# - 使用 context 的稳定序列化结果作为 cache key
-# - 当 context 没变化时，直接复用上次组装好的 prompt
-# 这样做是“进程内缓存”，目的是避免同一轮任务里反复拼接完全相同的字符串。
 
-_last_context_key = None
-_last_prompt = None
+# ---------------------------------------------------------------------------
+# 进程内缓存：
+#   用 context 的稳定序列化结果作为 cache key，当 context 没变化时直接复用
+#   上次组装好的 prompt，避免同一轮任务里反复拼接完全相同的字符串。
+#   不依赖 Python 内建 hash（跨进程不稳定），改用 json.dumps 生成稳定 key。
+# ---------------------------------------------------------------------------
+
+_last_context_key = None  # 上一次的 context 序列化 key
+_last_prompt = None       # 上一次组装好的 prompt 结果
 
 
 def get_system_prompt(context: dict) -> str:
     """带缓存的 prompt 获取函数。
 
-    为什么不用 Python 内建 hash：
-    - hash 在不同进程之间不稳定
-    - 嵌套 dict/list 的比较也不适合直接依赖 hash
-
-    所以这里使用 `json.dumps(..., sort_keys=True)` 生成稳定 key，
-    只要 context 内容一致，就视为同一个 prompt。
+    只要 context 内容一致（key/value 相同，顺序无关），就视为同一个 prompt，
+    直接返回缓存结果，不重复调用 assemble_system_prompt。
     """
     global _last_context_key, _last_prompt
 
+    # 生成稳定的缓存 key：将 context 序列化为 JSON 字符串
     key = json.dumps(context, sort_keys=True, ensure_ascii=False, default=str)
+
+    # 缓存命中：key 没变，直接返回上次的 prompt
     if key == _last_context_key and _last_prompt is not None:
         return _last_prompt
 
+    # 缓存未命中：重新组装并记录
     _last_context_key = key
     _last_prompt = assemble_system_prompt(context)
     return _last_prompt
