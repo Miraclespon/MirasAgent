@@ -32,7 +32,7 @@ class MessageBus:
             sender=from_agent,
             target=to_agent,
             content=content,
-            msg_type=msg_type,
+            msg_type=InboxMsgType(msg_type),
             metadata=InboxMetadata.from_dict(metadata),
             ts=time.time(),
         )
