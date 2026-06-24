@@ -81,13 +81,12 @@ def resolve_request(bus: MessageBus, response_type: InboxMsgType, request_id: st
         print(f"  \033[33m[protocol] {request_id} already {request.status}, "
               f"ignoring duplicate\033[0m")
         return
-    # 更新状态：approved 或 rejected
-    request.status = InboxMsgStatus.APPROVED if approve else InboxMsgStatus.REJECTED
     del bus.pending_requests[request_id]
+    result = "APPROVED" if approve else "REJECTED"
     icon = "OK" if approve else "NO"
     color = "32" if approve else "31"
     print(f"  \033[{color}m[protocol] {request.msg_type} {icon} "
-          f"({request_id}: {request.status})\033[0m")
+          f"({request_id}: {result})\033[0m")
 
 
 def lead_handle_messages() -> list[str]:
@@ -99,10 +98,10 @@ def lead_handle_messages() -> list[str]:
         sender = msg.sender
 
         if msg.msg_type == InboxMsgType.RESULT:
-            lines.append(f"[{sender}] {msg.content}")
+            lines.append(f"[teammate {sender}] {msg.content}")
 
         elif msg.msg_type == InboxMsgType.MESSAGE:
-            lines.append(f"[{sender}] {msg.content}")
+            lines.append(f"[teammate {sender}] {msg.content}")
 
         elif not req_id:
             continue
