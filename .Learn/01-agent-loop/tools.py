@@ -1,9 +1,11 @@
 import ast
 import json
 import subprocess
+import time
 from pathlib import Path
 from langchain_core.tools import tool
-from config import WORKDIR,_SUB_TOOL_NAMES
+from config import WORKDIR, _SUB_TOOL_NAMES
+from protocol_types import InboxMsgType, InboxMsgStatus
 
 
 def safe_path(path_str: str) -> Path:
@@ -76,6 +78,34 @@ def run_glob(pattern: str) -> str:
         return f"Error: {e}"
 
 
+@tool("grep")
+def run_grep(pattern: str, glob_filter: str = "**/*.py", max_results: int = 50) -> str:
+    """Search for a regex pattern in files. Use glob_filter to narrow scope."""
+    import re
+    import glob as g
+    try:
+        regex = re.compile(pattern, re.IGNORECASE)
+        hits: list[str] = []
+        files = g.glob(glob_filter, root_dir=WORKDIR, recursive=True)
+        for f in files:
+            p = WORKDIR / f
+            if not p.resolve().is_relative_to(WORKDIR) or p.is_dir():
+                continue
+            try:
+                for i, line in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+                    if regex.search(line):
+                        hits.append(f"{f}:{i}: {line.strip()[:200]}")
+                        if len(hits) >= max_results:
+                            break
+            except OSError:
+                continue
+            if len(hits) >= max_results:
+                break
+        return "\n".join(hits) if hits else "(no matches)"
+    except re.error as e:
+        return f"Error: invalid regex — {e}"
+
+
 # ---------------------------------------------------------------------------
 # Todo management
 # ---------------------------------------------------------------------------
@@ -127,6 +157,7 @@ def run_todo_write(todos: list) -> str:
 
 import skills
 from subagent import run_subagent
+
 
 @tool("subagent")
 def spawn_subagent(description: str) -> str:
@@ -196,7 +227,48 @@ def run_complete_task(task_id: str) -> str:
 
 
 # ------------------Multi Agents Tools ----------------
-from mutil_agent import BUS, spawn_teammate_thread
+from mutil_agent import BUS, spawn_teammate_thread, new_request_id
+from protocol import InboxMessage, InboxMetadata
+
+
+@tool("request_shutdown", description="Request a teammate to shut down gracefully.")
+def run_request_shutdown(teammate: str) -> str:
+    req_id = new_request_id()
+    inbox_message = InboxMessage(
+        sender="lead", target=teammate, content="shutdown teammate gratefully",
+        msg_type=InboxMsgType.SHUTDOWN_REQUEST,
+        metadata=InboxMetadata(request_id=req_id),
+        ts=time.time(),
+        status=InboxMsgStatus.PENDING
+    )
+    BUS.pending_requests[req_id] = inbox_message
+    BUS.send_with_msg(inbox_message)
+    print(f"  \033[35m[protocol] shutdown_request → {teammate} "
+          f"({req_id})\033[0m")
+    return f"Shutdown request sent to {teammate} (req: {req_id})"
+
+
+@tool("request_plan", description="Request a teammate to submit a plan for a task.")
+def run_request_plan(teammate: str, task: str) -> str:
+    BUS.send("lead", teammate, f"Please submit a plan for: {task}",
+             "message")
+    return f"Asked {teammate} to submit a plan"
+
+
+@tool("review_plan", description="Approve or reject a submitted plan by request_id.")
+def run_review_plan(request_id: str, approve: bool, feedback: str = "") -> str:
+    state = BUS.pending_requests.get(request_id)
+    if not state:
+        return f"Request {request_id} not found"
+    if state.status != InboxMsgStatus.PENDING:
+        return f"Request {request_id} already {state.status}"
+    state.status = InboxMsgStatus.APPROVED if approve else InboxMsgStatus.REJECTED
+    BUS.send("lead", state.sender, feedback or ("Approved" if approve else "Rejected"),
+             InboxMsgType.PLAN_APPROVAL_RESPONSE,
+             {"request_id": request_id, "approve": approve})
+    icon = "✓" if approve else "✗"
+    print(f"  \033[32m[protocol] plan {icon} ({request_id})\033[0m")
+    return f"Plan {'approved' if approve else 'rejected'} ({request_id})"
 
 
 @tool("spawn_teammate", description="Spawn a teammate agent in a background thread.")
@@ -219,13 +291,24 @@ def run_check_inbox() -> str:
         return "(inbox empty)"
     lines = []
     for m in msgs:
-        lines.append(f"  [{m['from']}] {m['content'][:200]}")
+        lines.append(f"  [{m.sender}] {m.content[:200]}")
     return "\n".join(lines)
 
 
+@tool("submit_plan", description="Submit a plan to Lead for approval. Provide your teammate name as from_agent.")
+def run_submit_plan(from_agent: str, plan: str) -> str:
+    """Submit a plan to the Lead for review and approval."""
+    req_id = new_request_id()
+    BUS.send(from_agent, "lead", plan, InboxMsgType.PLAN_APPROVAL_REQUEST,
+             {"request_id": req_id})
+    print(f"  \033[35m[protocol] plan_approval_request ({req_id})\033[0m")
+    return f"Plan submitted (req: {req_id}). Waiting for Lead approval."
+
+
+# ------------------All Tools ----------------
 _ALL_TOOLS = [
     # base tools
-    run_bash, run_read, run_write, run_edit, run_glob,
+    run_bash, run_read, run_write, run_edit, run_glob, run_grep,
     run_todo_write,
     # skill tools
     _load_skill,
@@ -237,6 +320,7 @@ _ALL_TOOLS = [
     spawn_subagent,
     # multi agent tools
     run_spawn_teammate, run_send_message, run_check_inbox,
+    run_request_shutdown, run_request_plan, run_review_plan, run_submit_plan,
 ]
 
 

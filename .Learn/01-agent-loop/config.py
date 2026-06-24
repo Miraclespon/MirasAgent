@@ -47,4 +47,4 @@ MAILBOX_DIR = WORKDIR / ".mailbox"
 MAILBOX_DIR.mkdir(exist_ok=True)
 # Track spawned teammates
 active_teammates: dict[str, bool] = {}
-_SUB_TOOL_NAMES = {"bash", "read_file", "write_file", "edit_file", "glob", "send_message"}
+_SUB_TOOL_NAMES = {"bash", "read_file", "write_file", "edit_file", "glob", "grep", "send_message", "submit_plan"}
