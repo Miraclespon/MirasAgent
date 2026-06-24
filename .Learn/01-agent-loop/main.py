@@ -24,7 +24,7 @@ def agent_loop(messages: list, context: dict):
     system = get_system_prompt(context)
 
     # 注入收件箱消息到本轮上下文
-    inbox_lines = lead_handle_messages()
+    inbox_lines = lead_handle_messages(route_protocol=True)
     if inbox_lines:
         messages.append({"role": "user",
                          "content": "[Inbox]\n" + "\n".join(inbox_lines)})
@@ -114,7 +114,7 @@ def agent_loop(messages: list, context: dict):
                                            f"Command: {block.input.get('command', '')}. "
                                            f"Result will be available when complete."})
             else: # 同步工具调用
-                output = execute_tool(block)
+                output = execute_tool(block,TOOL_HANDLERS)
                 # print(str(output)[:200])
                 # 如果工具调用是 todo_write，则标记为 todo_list_flag
                 if block.name == "todo_write":

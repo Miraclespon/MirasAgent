@@ -228,15 +228,23 @@ def run_complete_task(task_id: str) -> str:
 
 
 # ------------------Multi Agents Tools ----------------
-from multi_agent import BUS, spawn_teammate_thread, new_request_id, resolve_request
+from multi_agent import BUS, spawn_teammate_thread, new_request_id, list_teammates, resolve_request,lead_handle_messages
 from protocol import InboxMessage, InboxMetadata, PendingRequest
+
+
+@tool("spawn_teammate", description="Spawn a teammate agent in a background thread.")
+def run_spawn_teammate(name: str, role: str, prompt: str) -> str:
+    tools = [t for t in TOOLS if t["name"] in _SUB_TOOL_NAMES]
+    handlers = {name: TOOL_HANDLERS[name] for name in _SUB_TOOL_NAMES}
+    return spawn_teammate_thread(name, role, prompt, tools, handlers)
 
 
 @tool("request_shutdown", description="Request a teammate to shut down gracefully.")
 def run_request_shutdown(teammate: str) -> str:
     req_id = new_request_id()
     msg = InboxMessage(
-        sender="lead", target=teammate, content="shutdown teammate",
+        sender="lead", target=teammate,
+        content="Please shut down gracefully.",
         msg_type=InboxMsgType.SHUTDOWN_REQUEST,
         metadata=InboxMetadata(request_id=req_id),
         ts=time.time(),
@@ -248,7 +256,15 @@ def run_request_shutdown(teammate: str) -> str:
     return f"Shutdown request sent to {teammate} (req: {req_id})"
 
 
-@tool("request_plan", description="Request a teammate to submit a plan for a task.")
+@tool("list_teammates", description="List all teammates.")
+def run_list_teammates() -> str:
+    teammates = list_teammates()
+    if not teammates:
+        return "No teammates."
+    return "\n".join(f"  {t}" for t in teammates)
+
+
+@tool("request_plan", description="Lead asks a teammate to submit a plan for a task.")
 def run_request_plan(teammate: str, task: str) -> str:
     BUS.send("lead", teammate, f"Please submit a plan for: {task}",
              "message")
@@ -263,23 +279,20 @@ class ReviewPlanInput(BaseModel):
 
 @tool("review_plan", args_schema=ReviewPlanInput, description="Approve or reject a submitted plan by request_id.")
 def run_review_plan(request_id: str, approve: bool, feedback: str = "") -> str:
-    state = BUS.pending_requests.get(request_id)
-    if not state:
+    request = BUS.pending_requests.get(request_id)
+    if not request:
         return f"Request {request_id} not found"
-    if state.status != InboxMsgStatus.PENDING:
-        return f"Request {request_id} already {state.status}"
-    BUS.send("lead", state.msg.sender, feedback or ("Approved" if approve else "Rejected"),
-             InboxMsgType.PLAN_APPROVAL_RESPONSE,
-             {"request_id": request_id, "approve": approve})
-    resolve_request(BUS, InboxMsgType.PLAN_APPROVAL_RESPONSE, request_id, approve)
+    if request.status != InboxMsgStatus.PENDING:
+        return f"Request {request_id} already {request.status}"
+    BUS.send("lead", request.msg.sender,
+             feedback or ("Approved" if approve else "Rejected"),
+             msg_type=InboxMsgType.PLAN_APPROVAL_RESPONSE,
+             metadata={"request_id": request_id, "approve": approve})
+    # resolve_request(BUS, InboxMsgType.PLAN_APPROVAL_RESPONSE, request_id, approve)
+    # return f"Plan {'approved' if approve else 'rejected'} ({request_id})"
+    icon = "✓" if approve else "✗"
+    print(f"  \033[32m[protocol] plan {icon} ({request_id})\033[0m")
     return f"Plan {'approved' if approve else 'rejected'} ({request_id})"
-
-
-@tool("spawn_teammate", description="Spawn a teammate agent in a background thread.")
-def run_spawn_teammate(name: str, role: str, prompt: str) -> str:
-    tools = [t for t in TOOLS if t["name"] in _SUB_TOOL_NAMES]
-    handlers = {name: TOOL_HANDLERS[name] for name in _SUB_TOOL_NAMES}
-    return spawn_teammate_thread(name, role, prompt, tools, handlers)
 
 
 @tool("send_message", description="Send a message to a teammate via MessageBus.")
@@ -288,23 +301,44 @@ def run_send_message(to: str, content: str) -> str:
     return f"Sent to {to}"
 
 
-@tool("check_inbox", description="Check Lead's inbox for teammate messages.")
+@tool("check_inbox", description="Check Lead's inbox. Routes protocol responses via match_response.")
 def run_check_inbox() -> str:
-    msgs = BUS.read_inbox("lead")
+    msgs = lead_handle_messages(route_protocol=True)
     if not msgs:
         return "(inbox empty)"
     lines = []
     for m in msgs:
-        lines.append(f"  [{m.sender}] {m.content[:200]}")
+        meta = m.get("metadata", {})
+        req_id = meta.get("request_id", "")
+        tag = f" [{m['type']} req:{req_id}]" if req_id else f" [{m['type']}]"
+        lines.append(f"  [{m['from']}]{tag} {m['content'][:200]}")
     return "\n".join(lines)
 
 
-@tool("submit_plan", description="Submit a plan to Lead for approval. Provide your teammate name as from_agent.")
+@tool("submit_plan")
 def run_submit_plan(from_agent: str, plan: str) -> str:
-    """Submit a plan to the Lead for review and approval."""
+    """
+    Submit a plan to the Lead for review and approval.
+
+    Note: This is a protocol-level request, not a code-level gate.
+    After submitting, the teammate's thread continues running — it can
+    still call bash/write/etc. Real enforcement relies on the model
+    waiting for the approval response before acting. Code-level tool
+    gating would require blocking the teammate's tool dispatch until
+    approval arrives.
+    """
     req_id = new_request_id()
-    BUS.send(from_agent, "lead", plan, InboxMsgType.PLAN_APPROVAL_REQUEST,
-             {"request_id": req_id})
+    m = InboxMessage(
+        sender=from_agent, target="lead",
+        content=plan,
+        msg_type=InboxMsgType.PLAN_APPROVAL_REQUEST,
+        metadata={"request_id": req_id},
+        ts=time.time(),
+    )
+    BUS.send_with_msg(m)
+    BUS.pending_requests[req_id] = PendingRequest(
+        msg=m, status=InboxMsgStatus.PENDING
+    )
     print(f"  \033[35m[protocol] plan_approval_request ({req_id})\033[0m")
     return f"Plan submitted (req: {req_id}). Waiting for Lead approval."
 
@@ -324,7 +358,8 @@ _ALL_TOOLS = [
     spawn_subagent,
     # multi agent tools
     run_spawn_teammate, run_send_message, run_check_inbox,
-    run_request_shutdown, run_request_plan, run_review_plan, run_submit_plan,
+    run_request_shutdown, run_request_plan, run_review_plan,
+    run_list_teammates,
 ]
 
 
