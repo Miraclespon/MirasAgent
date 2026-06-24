@@ -4,7 +4,7 @@ import random  # 生成随机 request_id
 import threading  # 多线程支持（队友跑在独立线程）
 import time  # 时间戳
 
-from protocol import InboxMessage, InboxMetadata  # 数据结构
+from protocol import InboxMessage, InboxMetadata, PendingRequest  # 数据结构
 from protocol_types import InboxMsgType, InboxMsgStatus, response_type_of  # Enum 类型
 
 from config import MAILBOX_DIR, active_teammates, client, MODEL  # 全局配置
@@ -16,7 +16,7 @@ class MessageBus:
     教学版没有文件锁；真实 CC 使用 proper-lockfile。"""
 
     def __init__(self) -> None:
-        self.pending_requests: dict[str, InboxMessage] = {}
+        self.pending_requests: dict[str, PendingRequest] = {}
 
     def send_with_msg(self, msg: InboxMessage):
         inbox_file = MAILBOX_DIR / f"{msg.target}.jsonl"
@@ -71,7 +71,7 @@ def resolve_request(bus: MessageBus, response_type: InboxMsgType, request_id: st
         print(f"  \033[31m[protocol] unknown request_id: {request_id}\033[0m")
         return
     # 由请求消息类型推导期望的响应类型
-    expected = response_type_of(request.msg_type)
+    expected = response_type_of(request.msg.msg_type)
     if expected and response_type != expected:
         print(f"  \033[31m[protocol] type mismatch: expected {expected}, "
               f"got {response_type}\033[0m")
@@ -85,7 +85,7 @@ def resolve_request(bus: MessageBus, response_type: InboxMsgType, request_id: st
     result = "APPROVED" if approve else "REJECTED"
     icon = "OK" if approve else "NO"
     color = "32" if approve else "31"
-    print(f"  \033[{color}m[protocol] {request.msg_type} {icon} "
+    print(f"  \033[{color}m[protocol] {request.msg.msg_type} {icon} "
           f"({request_id}: {result})\033[0m")
 
 
@@ -111,11 +111,11 @@ def lead_handle_messages() -> list[str]:
             lines.append(f"[system] {sender} has shut down")
 
         elif msg.msg_type == InboxMsgType.PLAN_APPROVAL_REQUEST:
-            BUS.pending_requests[req_id] = msg
+            BUS.pending_requests[req_id] = PendingRequest(msg=msg)
             lines.append(f"[{sender} submitted a plan] {msg.content[:200]}")
 
         elif msg.msg_type == InboxMsgType.PERMISSION_REQUEST:
-            BUS.pending_requests[req_id] = msg
+            BUS.pending_requests[req_id] = PendingRequest(msg=msg)
             lines.append(f"[{sender} requested permission] {msg.content[:200]}")
 
         elif msg.msg_type == InboxMsgType.IDLE_NOTIFICATION:

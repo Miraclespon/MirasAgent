@@ -228,21 +228,20 @@ def run_complete_task(task_id: str) -> str:
 
 # ------------------Multi Agents Tools ----------------
 from mutil_agent import BUS, spawn_teammate_thread, new_request_id, resolve_request
-from protocol import InboxMessage, InboxMetadata
+from protocol import InboxMessage, InboxMetadata, PendingRequest
 
 
 @tool("request_shutdown", description="Request a teammate to shut down gracefully.")
 def run_request_shutdown(teammate: str) -> str:
     req_id = new_request_id()
-    inbox_message = InboxMessage(
-        sender="lead", target=teammate, content="shutdown teammate gratefully",
+    msg = InboxMessage(
+        sender="lead", target=teammate, content="shutdown teammate",
         msg_type=InboxMsgType.SHUTDOWN_REQUEST,
         metadata=InboxMetadata(request_id=req_id),
         ts=time.time(),
-        status=InboxMsgStatus.PENDING
     )
-    BUS.pending_requests[req_id] = inbox_message
-    BUS.send_with_msg(inbox_message)
+    BUS.pending_requests[req_id] = PendingRequest(msg=msg)
+    BUS.send_with_msg(msg)
     print(f"  \033[35m[protocol] shutdown_request → {teammate} "
           f"({req_id})\033[0m")
     return f"Shutdown request sent to {teammate} (req: {req_id})"
@@ -262,7 +261,7 @@ def run_review_plan(request_id: str, approve: bool, feedback: str = "") -> str:
         return f"Request {request_id} not found"
     if state.status != InboxMsgStatus.PENDING:
         return f"Request {request_id} already {state.status}"
-    BUS.send("lead", state.sender, feedback or ("Approved" if approve else "Rejected"),
+    BUS.send("lead", state.msg.sender, feedback or ("Approved" if approve else "Rejected"),
              InboxMsgType.PLAN_APPROVAL_RESPONSE,
              {"request_id": request_id, "approve": approve})
     resolve_request(BUS, InboxMsgType.PLAN_APPROVAL_RESPONSE, request_id, approve)

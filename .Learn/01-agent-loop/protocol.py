@@ -23,13 +23,12 @@ class InboxMetadata:
 
 @dataclass
 class InboxMessage:
-    """收件箱消息。对应 .jsonl 文件中的一行 JSON，兼做协议请求状态追踪。"""
+    """收件箱消息。对应 .jsonl 文件中的一行 JSON。"""
     sender: str                              # 发送方
     target: str                              # 接收方
     content: str                             # 消息正文
     msg_type: InboxMsgType = InboxMsgType.MESSAGE  # 消息类型
     metadata: InboxMetadata = InboxMetadata()      # 协议元数据
-    status: InboxMsgStatus = InboxMsgStatus.PENDING  # 协议状态
     ts: float = 0.0                          # 时间戳
 
     def to_dict(self) -> dict:
@@ -56,3 +55,10 @@ class InboxMessage:
             metadata=InboxMetadata.from_dict(d.get("metadata")),
             ts=d.get("ts", 0.0),
         )
+
+
+@dataclass
+class PendingRequest:
+    """待处理的协议请求。只有 request 消息会存入 pending_requests。"""
+    msg: InboxMessage                              # 原始请求消息
+    status: InboxMsgStatus = InboxMsgStatus.PENDING  # 审批状态
