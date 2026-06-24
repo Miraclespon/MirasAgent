@@ -84,7 +84,7 @@ def resolve_request(bus: MessageBus, response_type: InboxMsgType, request_id: st
     # 更新状态：approved 或 rejected
     request.status = InboxMsgStatus.APPROVED if approve else InboxMsgStatus.REJECTED
     del bus.pending_requests[request_id]
-    icon = "✓" if approve else "✗"
+    icon = "OK" if approve else "NO"
     color = "32" if approve else "31"
     print(f"  \033[{color}m[protocol] {request.msg_type} {icon} "
           f"({request_id}: {request.status})\033[0m")

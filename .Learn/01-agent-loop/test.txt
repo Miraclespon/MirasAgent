@@ -1,0 +1,16 @@
+1. 两点存储：
+    teammate完成任务后，两块存储是删是留？还是适当压入上下文
+    - MAILBOX_DIR 外存
+    - pending_requests 内存
+
+2. 上下文的管理：
+    lead 的上下文 理应只接受 teammate的message和result，其他teammate的内容不接受
+
+
+3. 目前的 lead 并没有获取 teammate 的 result的逻辑
+    其处理的消息的逻辑在 lead_handle_messages
+
+
+4. 目前只关注了shutdown流程
+    即：lead -> shutdown request -> teammate -> shutdown response -> lead
+    权限通过、其他任务调用等流程还没完成

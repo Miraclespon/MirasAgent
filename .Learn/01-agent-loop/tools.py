@@ -266,7 +266,7 @@ def run_review_plan(request_id: str, approve: bool, feedback: str = "") -> str:
     BUS.send("lead", state.sender, feedback or ("Approved" if approve else "Rejected"),
              InboxMsgType.PLAN_APPROVAL_RESPONSE,
              {"request_id": request_id, "approve": approve})
-    icon = "✓" if approve else "✗"
+    icon = "OK" if approve else "NO"
     print(f"  \033[32m[protocol] plan {icon} ({request_id})\033[0m")
     return f"Plan {'approved' if approve else 'rejected'} ({request_id})"
 
