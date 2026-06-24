@@ -281,7 +281,7 @@ def run_send_message(to: str, content: str) -> str:
     return f"Sent to {to}"
 
 
-@tool("check_inbox", description="Check Lead's inbox for teammate messages.")
+@tool("check_inbox", description="Check Lead's inbox for teammate messages.\nWARNING: Do NOT poll this repeatedly — inbox is automatically checked each round.")
 def run_check_inbox() -> str:
     msgs = BUS.read_inbox("lead")
     if not msgs:

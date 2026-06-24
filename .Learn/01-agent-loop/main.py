@@ -56,7 +56,7 @@ def agent_loop(messages: list, context: dict):
                 system=system,
                 messages=messages,
                 tools=TOOLS,
-                max_tokens=8000,
+                max_tokens=8192,
             )
             reactive_retries = 0
         except Exception as e:
@@ -91,6 +91,7 @@ def agent_loop(messages: list, context: dict):
             rounds_since_todo += 1
 
         results = []
+        compact_happened = False
 
         # 处理 tool_use
         for block in response.content:
@@ -119,21 +120,19 @@ def agent_loop(messages: list, context: dict):
                 if block.name == "todo_write":
                     todo_list_flag = True
 
-                # 如果工具调用是 compact，则进行上下文压缩并结束本轮
+                # 如果工具调用是 compact，压缩后直接重试，不追加 tool_result
                 if block.name == "compact":
                     messages[:] = compact_history(messages)
-                    results.append({
-                        "type": "tool_result",
-                        "tool_use_id": block.id,
-                        "content": "[Compacted. Conversation history has been summarized.]",
-                    })
-                    messages.append({"role": "user", "content": results})
+                    compact_happened = True
                     break
 
 
                 # hook：工具调用后（日志、大输出告警等）
                 trigger_hooks("PostToolUse", block, output)
                 results.append({"type": "tool_result", "tool_use_id": block.id, "content": output})
+
+        if compact_happened:
+            continue  # 压缩后直接重试，跳过 tool_result 追加
 
         user_content = list(results)
         bg_notifications = collect_background_results()

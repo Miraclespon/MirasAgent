@@ -25,7 +25,8 @@ class MessageBus:
         print(f"  \033[33m[bus] {msg.sender} → {msg.target}: "
               f"{msg.content[:50]}\033[0m")
 
-    def send(self, from_agent: str, to_agent: str, content: str, msg_type: InboxMsgType,
+    def send(self, from_agent: str, to_agent: str, content: str,
+             msg_type: InboxMsgType = InboxMsgType.MESSAGE,
              metadata: dict | None = None) -> None:
         """发送消息：构造 InboxMessage → 写入目标收件箱 JSONL。"""
         msg = InboxMessage(
@@ -166,6 +167,10 @@ def spawn_teammate_thread(teammate: str, role: str, prompt: str, tools: list, ha
             for msg in inbox_msgs:
                 alive = alive and not teammate_handle_message(teammate, msg, messages)
             if not alive: break
+            # 收件箱空且不是第一轮 → idle，不调 LLM
+            if not inbox_msgs and len(messages) > 1:
+                time.sleep(1)
+                continue
             # LLM turn
             try:
                 response = client.messages.create(
