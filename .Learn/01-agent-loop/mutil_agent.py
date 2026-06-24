@@ -140,7 +140,7 @@ def teammate_handle_message(name: str, msg: InboxMessage, messages: list) -> boo
         text = "[Plan approved]" if metadata.approve else f"[Plan rejected] {msg.content}"
         messages.append({"role": "user", "content": text})
 
-    if msg_type == InboxMsgType.MESSAGE:
+    if msg_type in (InboxMsgType.MESSAGE, InboxMsgType.RESULT):
         messages.append({"role": "user",
                          "content": f"<inbox>{json.dumps(msg.to_dict())}</inbox>"})
 

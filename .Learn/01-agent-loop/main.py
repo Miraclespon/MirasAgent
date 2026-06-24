@@ -23,6 +23,12 @@ def agent_loop(messages: list, context: dict):
     # 从运行时上下文组装 system prompt（含 skills、memory 索引等）
     system = get_system_prompt(context)
 
+    # 注入收件箱消息到本轮上下文
+    inbox_lines = lead_handle_messages()
+    if inbox_lines:
+        messages.append({"role": "user",
+                         "content": "[Inbox]\n" + "\n".join(inbox_lines)})
+
     while True:
         # 压缩前先深拷贝一份，用于 turn 结束后提取记忆
         pre_compress = copy.deepcopy(messages)
