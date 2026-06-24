@@ -90,27 +90,39 @@ def resolve_request(bus: MessageBus, response_type: InboxMsgType, request_id: st
           f"({request_id}: {request.status})\033[0m")
 
 
-def lead_handle_messages(route_protocol: bool = True) -> list[InboxMessage]:
-    """Lead统一消费收件箱，路由协议消息，返回剩余内容。"""
-    lead_msgs = BUS.read_inbox("lead")
-    if route_protocol:
-        for msg in lead_msgs:
-            req_id = msg.metadata.request_id
-            # RESULT 和 MESSAGE 不需要 request_id，直接返回给调用方
-            if msg.msg_type in (InboxMsgType.RESULT, InboxMsgType.MESSAGE):
-                continue
-            if not req_id:
-                continue
-            # 如果是 teammate 返回的 shutdown 回复
-            if msg.msg_type == InboxMsgType.SHUTDOWN_RESPONSE:
-                resolve_request(BUS, msg.msg_type, req_id, msg.metadata.approve)
-            elif msg.msg_type == InboxMsgType.PLAN_APPROVAL_REQUEST:
-                BUS.pending_requests[req_id] = msg
-            elif msg.msg_type == InboxMsgType.PERMISSION_REQUEST:
-                BUS.pending_requests[req_id] = msg
-            elif msg.msg_type == InboxMsgType.IDLE_NOTIFICATION:
-                print(f"  \033[90m[inbox] {msg.sender} is idle\033[0m")
-    return lead_msgs
+def lead_handle_messages() -> list[str]:
+    """Lead统一消费收件箱，路由协议消息，返回可注入上下文的摘要行列表。"""
+    msgs = BUS.read_inbox("lead")
+    lines: list[str] = []
+    for msg in msgs:
+        req_id = msg.metadata.request_id
+        sender = msg.sender
+
+        if msg.msg_type == InboxMsgType.RESULT:
+            lines.append(f"[{sender}] {msg.content}")
+
+        elif msg.msg_type == InboxMsgType.MESSAGE:
+            lines.append(f"[{sender}] {msg.content}")
+
+        elif not req_id:
+            continue
+
+        elif msg.msg_type == InboxMsgType.SHUTDOWN_RESPONSE:
+            resolve_request(BUS, msg.msg_type, req_id, msg.metadata.approve)
+            lines.append(f"[system] {sender} has shut down")
+
+        elif msg.msg_type == InboxMsgType.PLAN_APPROVAL_REQUEST:
+            BUS.pending_requests[req_id] = msg
+            lines.append(f"[{sender} submitted a plan] {msg.content[:200]}")
+
+        elif msg.msg_type == InboxMsgType.PERMISSION_REQUEST:
+            BUS.pending_requests[req_id] = msg
+            lines.append(f"[{sender} requested permission] {msg.content[:200]}")
+
+        elif msg.msg_type == InboxMsgType.IDLE_NOTIFICATION:
+            lines.append(f"[system] {sender} is idle")
+
+    return lines
 
 
 def teammate_handle_message(name: str, msg: InboxMessage, messages: list) -> bool:

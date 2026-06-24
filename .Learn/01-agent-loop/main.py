@@ -10,7 +10,7 @@ from compact import (
     compact_history, reactive_compact, estimate_size,
 )
 from task import should_run_background, start_background_task, collect_background_results
-from mutil_agent import BUS
+from mutil_agent import lead_handle_messages
 
 from utils import execute_tool
 
@@ -160,12 +160,10 @@ if __name__ == "__main__":
         for block in history[-1]["content"]:
             if getattr(block, "type", None) == "text":
                 print(block.text)
-        # Check inbox for teammate results → inject into history
-        inbox = BUS.read_inbox("lead")
-        if inbox:
-            inbox_text = "\n".join(
-                f"From {m['from']}: {m['content'][:200]}" for m in inbox)
+        # 检查收件箱：路由协议消息，注入摘要到 history
+        inbox_lines = lead_handle_messages()
+        if inbox_lines:
             history.append({"role": "user",
-                            "content": f"[Inbox]\n{inbox_text}"})
-            print(f"\n\033[33m[Inbox: {len(inbox)} messages injected]\033[0m")
+                            "content": "[Inbox]\n" + "\n".join(inbox_lines)})
+            print(f"\n\033[33m[Inbox: {len(inbox_lines)} messages injected]\033[0m")
         print()
