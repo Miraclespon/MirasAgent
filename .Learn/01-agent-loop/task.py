@@ -53,13 +53,13 @@ def list_tasks() -> list[Task]:
 
 def can_start(task_id: str) -> bool:
     """
-    一个任务只能在它的 blockedBy 全部 completed 之后才能开始：
-    即：查看前置任务是否都已经完成
+    一个任务只能在它的 blockedBy 全部 completed 之后才能开始。
+    如果依赖文件已被清理（complete_task 会删除），视为已完成。
     """
     task = load_task(task_id)
     for dep_id in task.blockedBy:
         if not _task_path(dep_id).exists():
-            return False  # 缺失依赖
+            continue  # 文件已被清理 = 已完成
         dep = load_task(dep_id)
         if dep.status != "completed":
             return False
@@ -89,13 +89,14 @@ def claim_task(task_id: str, owner: str = "agent") -> str:
 
 
 def complete_task(task_id: str) -> str:
-    """任务做完后，设为 completed。同时扫描所有其他任务，找出刚刚被解锁的下游任务："""
+    """设为 completed → 检查下游解锁 → 删文件。"""
     task = load_task(task_id)
     task.status = "completed"
     save_task(task)
-    # 找出被解锁的下游任务
+    # 检查下游（此时文件还在，can_start 能读到 status=completed）
     unblocked = [t.subject for t in list_tasks()
                  if t.status == "pending" and t.blockedBy and can_start(t.id)]
+    _task_path(task_id).unlink()
     msg = f"Completed {task_id} ({task.subject})"
     if unblocked:
         msg += f"\nUnblocked: {', '.join(unblocked)}"

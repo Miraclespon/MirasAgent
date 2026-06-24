@@ -14,3 +14,6 @@
 4. 目前只关注了shutdown流程
     即：lead -> shutdown request -> teammate -> shutdown response -> lead
     权限通过、其他任务调用等流程还没完成
+
+
+我们现在有多个 agent 可以并行工作。你先 spawn 一个叫 alice 的 backend developer，分配她一个任务：用Java写一个单例模块的计划。等计划提交后，你做审批。审批通过后等她完成，然后关掉她。

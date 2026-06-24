@@ -25,6 +25,15 @@ PROMPT_SECTIONS = {
 
     "skills": "Skills available:\n{skills_catalog}",
 
+    "multi_agent": (
+        "===== Multi-Agent Protocol =====\n"
+        "- Teammate lifecycle: spawn → submit_plan → review_plan → request_shutdown\n"
+        "- When a teammate submits a plan, it appears in your inbox with a request_id (e.g., req_490151).\n"
+        "- You MUST use review_plan(request_id, approve=True/False) to respond. Do NOT use send_message for approval.\n"
+        "- When done, call request_shutdown(teammate_name) to cleanly stop the teammate.\n"
+        "- Inbox is checked each round automatically — do NOT poll check_inbox repeatedly."
+    ),
+
     "tools": "Enabled tools: {enabled_tools}",
 
     "memory": "Relevant memories:\n{memories}",
@@ -47,9 +56,10 @@ def assemble_system_prompt(context: dict) -> str:
     """根据 context 选择并拼接最终的 system prompt。"""
     sections = []
 
-    # 恒定 section：身份、工作目录、skill 摘要
+    # 恒定 section：身份、工作目录、多 agent 协议、skill 摘要
     sections.append(PROMPT_SECTIONS["identity"])
     sections.append(PROMPT_SECTIONS["workspace"])
+    sections.append(PROMPT_SECTIONS["multi_agent"])
 
     skills_catalog = context.get("skills_catalog", "")
     if skills_catalog:

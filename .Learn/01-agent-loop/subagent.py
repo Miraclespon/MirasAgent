@@ -1,7 +1,5 @@
 from config import client, MODEL, WORKDIR
 
-
-
 SUB_SYSTEM = (
     f"You are a coding agent at {WORKDIR}. "
     "Complete the task you were given, then return a concise summary. "

@@ -6,6 +6,7 @@ from pathlib import Path
 from langchain_core.tools import tool
 from config import WORKDIR, _SUB_TOOL_NAMES
 from protocol_types import InboxMsgType, InboxMsgStatus
+from pydantic import BaseModel, Field
 
 
 def safe_path(path_str: str) -> Path:
@@ -227,7 +228,7 @@ def run_complete_task(task_id: str) -> str:
 
 
 # ------------------Multi Agents Tools ----------------
-from mutil_agent import BUS, spawn_teammate_thread, new_request_id, resolve_request
+from multi_agent import BUS, spawn_teammate_thread, new_request_id, resolve_request
 from protocol import InboxMessage, InboxMetadata, PendingRequest
 
 
@@ -254,7 +255,13 @@ def run_request_plan(teammate: str, task: str) -> str:
     return f"Asked {teammate} to submit a plan"
 
 
-@tool("review_plan", description="Approve or reject a submitted plan by request_id.")
+class ReviewPlanInput(BaseModel):
+    request_id: str = Field(description="The request ID from the plan notification (looks like 'req_123456')")
+    approve: bool = Field(description="True to approve the plan, False to reject")
+    feedback: str = Field(default="", description="Optional feedback for the teammate")
+
+
+@tool("review_plan", args_schema=ReviewPlanInput, description="Approve or reject a submitted plan by request_id.")
 def run_review_plan(request_id: str, approve: bool, feedback: str = "") -> str:
     state = BUS.pending_requests.get(request_id)
     if not state:
@@ -281,7 +288,7 @@ def run_send_message(to: str, content: str) -> str:
     return f"Sent to {to}"
 
 
-@tool("check_inbox", description="Check Lead's inbox for teammate messages.\nWARNING: Do NOT poll this repeatedly — inbox is automatically checked each round.")
+@tool("check_inbox", description="Check Lead's inbox for teammate messages.")
 def run_check_inbox() -> str:
     msgs = BUS.read_inbox("lead")
     if not msgs:

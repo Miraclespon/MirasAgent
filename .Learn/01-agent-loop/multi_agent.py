@@ -113,7 +113,9 @@ def lead_handle_messages() -> list[str]:
 
         elif msg.msg_type == InboxMsgType.PLAN_APPROVAL_REQUEST:
             BUS.pending_requests[req_id] = PendingRequest(msg=msg)
-            lines.append(f"[{sender} submitted a plan] {msg.content[:200]}")
+            lines.append(f"Plan from {sender} (req: {req_id}) needs review.\n"
+                         f"Use review_plan(\"{req_id}\", approve=True/False) to respond.\n"
+                         f"Plan: {msg.content[:200]}")
 
         elif msg.msg_type == InboxMsgType.PERMISSION_REQUEST:
             BUS.pending_requests[req_id] = PendingRequest(msg=msg)
@@ -208,6 +210,8 @@ def spawn_teammate_thread(teammate: str, role: str, prompt: str, tools: list, ha
                 break
         BUS.send(teammate, "lead", summary, InboxMsgType.RESULT)
         active_teammates.pop(teammate, None)
+        # 清理队友的 mailbox
+        (MAILBOX_DIR / f"{teammate}.jsonl").unlink(missing_ok=True)
         print(f"  \033[32m[teammate] {teammate} finished\033[0m")
 
     active_teammates[teammate] = True

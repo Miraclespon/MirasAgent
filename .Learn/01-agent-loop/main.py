@@ -10,7 +10,7 @@ from compact import (
     compact_history, reactive_compact, estimate_size,
 )
 from task import should_run_background, start_background_task, collect_background_results
-from mutil_agent import lead_handle_messages
+from multi_agent import lead_handle_messages
 
 from utils import execute_tool
 
