@@ -227,7 +227,7 @@ def run_complete_task(task_id: str) -> str:
 
 
 # ------------------Multi Agents Tools ----------------
-from mutil_agent import BUS, spawn_teammate_thread, new_request_id
+from mutil_agent import BUS, spawn_teammate_thread, new_request_id, resolve_request
 from protocol import InboxMessage, InboxMetadata
 
 
@@ -262,12 +262,10 @@ def run_review_plan(request_id: str, approve: bool, feedback: str = "") -> str:
         return f"Request {request_id} not found"
     if state.status != InboxMsgStatus.PENDING:
         return f"Request {request_id} already {state.status}"
-    state.status = InboxMsgStatus.APPROVED if approve else InboxMsgStatus.REJECTED
     BUS.send("lead", state.sender, feedback or ("Approved" if approve else "Rejected"),
              InboxMsgType.PLAN_APPROVAL_RESPONSE,
              {"request_id": request_id, "approve": approve})
-    icon = "OK" if approve else "NO"
-    print(f"  \033[32m[protocol] plan {icon} ({request_id})\033[0m")
+    resolve_request(BUS, InboxMsgType.PLAN_APPROVAL_RESPONSE, request_id, approve)
     return f"Plan {'approved' if approve else 'rejected'} ({request_id})"
 
 
