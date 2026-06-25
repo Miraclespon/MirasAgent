@@ -7,9 +7,13 @@ class InboxMetadata:
     """收件箱消息元数据，用于协议请求/响应的关联。"""
     request_id: str = ""   # 请求 ID，关联请求与响应
     approve: bool = False  # 审批结果（仅响应消息使用）
+    summary: str = ""      # 结果摘要（仅 RESULT 消息使用）
 
     def to_dict(self) -> dict:
-        return {"request_id": self.request_id, "approve": self.approve}
+        d = {"request_id": self.request_id, "approve": self.approve}
+        if self.summary:
+            d["summary"] = self.summary
+        return d
 
     @classmethod
     def from_dict(cls, d: dict | None) -> "InboxMetadata":
@@ -18,6 +22,7 @@ class InboxMetadata:
         return cls(
             request_id=d.get("request_id", ""),
             approve=d.get("approve", False),
+            summary=d.get("summary", ""),
         )
 
 

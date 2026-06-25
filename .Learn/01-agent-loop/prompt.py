@@ -4,41 +4,57 @@ from skills import list_skills
 from memory import read_memory_index
 from tools import TOOLS
 from config import *
-from tools import TOOLS
 
-# -------------------------------------
-# Prompt = 可组合的片段模板
-#   不再把 system prompt 写成一整段固定字符串，而是先拆成多个"可组合的片段"，
-#   再根据运行时上下文决定当前应当拼接哪些片段。
-#   get_system_prompt() 带进程内缓存，同一个 context 不重复拼接。
-# ------------------------------------
 
-PROMPT_SECTIONS = {
-    "identity": (
+# ---------------------------------------------------------------------------
+# Prompt builders
+#   每个 prompt 片段是一个可独立调用的函数，方便扩展和复用。
+#   新增片段只需加一个 builder 函数，在 assemble_system_prompt 中拼接即可。
+#   同一套 builder 既可用于 Lead 也可用于 teammate（如 build_multi_agent_prompt）。
+# ---------------------------------------------------------------------------
+
+def build_identity_prompt() -> str:
+    return (
         "You are a coding agent. "
         "Act directly on the task, keep answers concise, and prefer execution over explanation.\n"
         "Relevant memories are injected below. Respect user preferences from memory.\n"
         "When the user says 'remember' or expresses a clear preference, extract it as a memory."
-    ),
+    )
 
-    "workspace": f"Working directory: {WORKDIR}",
 
-    "skills": "Skills available:\n{skills_catalog}",
+def build_workspace_prompt() -> str:
+    return f"Working directory: {WORKDIR}"
 
-    "multi_agent": (
+
+def build_multi_agent_prompt() -> str:
+    return (
         "===== Multi-Agent Protocol =====\n"
-        "- Teammate lifecycle: spawn → submit_plan → review_plan → request_shutdown\n"
-        "- When a teammate submits a plan, it appears in your inbox with a request_id (e.g., req_490151).\n"
-        "- You MUST use review_plan(request_id, approve=True/False) to respond. Do NOT use send_message for approval.\n"
-        "- When done, call request_shutdown(teammate_name) to cleanly stop the teammate.\n"
-        "- Inbox is checked each round automatically — do NOT poll check_inbox repeatedly."
-    ),
+        "Each communication tool is tagged [protocol] or [informal]. Follow the tag's intent:\n"
+        "- [protocol] tools implement structured agent-to-agent workflows "
+        "(e.g., request-response, approval gates). "
+        "Prefer [protocol] tools when the task involves coordination, delegation, or lifecycle management.\n"
+        "- [informal] tools are for unstructured chat. "
+        "Do not use them for any workflow that has a dedicated [protocol] tool.\n"
+        "- When inbox delivers a protocol message, respond with the matching [protocol] tool, not a chat message.\n"
+        "- Inbox is checked each round automatically — do NOT poll repeatedly."
+    )
 
-    "tools": "Enabled tools: {enabled_tools}",
 
-    "memory": "Relevant memories:\n{memories}",
-}
+def build_skills_prompt(skills_catalog: str) -> str:
+    return f"Skills available:\n{skills_catalog}"
 
+
+def build_tools_prompt(enabled_tools: list) -> str:
+    return f"Enabled tools: {', '.join(enabled_tools)}"
+
+
+def build_memory_prompt(memories: str) -> str:
+    return f"Relevant memories:\n{memories}"
+
+
+# ---------------------------------------------------------------------------
+# Assembly
+# ---------------------------------------------------------------------------
 
 def update_context(context: dict | None = None, messages: list | None = None) -> dict:
     """根据当前运行环境，收集构建 system prompt 所需的所有上下文变量。"""
@@ -56,30 +72,25 @@ def assemble_system_prompt(context: dict) -> str:
     """根据 context 选择并拼接最终的 system prompt。"""
     sections = []
 
-    # 恒定 section：身份、工作目录、多 agent 协议、skill 摘要
-    sections.append(PROMPT_SECTIONS["identity"])
-    sections.append(PROMPT_SECTIONS["workspace"])
-    sections.append(PROMPT_SECTIONS["multi_agent"])
+    # 恒定 section：身份、工作目录、多 agent 协议
+    sections.append(build_identity_prompt())
+    sections.append(build_workspace_prompt())
+    sections.append(build_multi_agent_prompt())
 
+    # 可选 section：skill 摘要
     skills_catalog = context.get("skills_catalog", "")
     if skills_catalog:
-        sections.append(
-            PROMPT_SECTIONS["skills"].format(skills_catalog=skills_catalog)
-        )
+        sections.append(build_skills_prompt(skills_catalog))
 
     # 可选 section：只有 context 明确给出了工具列表时才追加
     enabled_tools = context.get("enabled_tools", [])
     if enabled_tools:
-        sections.append(
-            PROMPT_SECTIONS["tools"].format(
-                enabled_tools=", ".join(enabled_tools)
-            )
-        )
+        sections.append(build_tools_prompt(enabled_tools))
 
     # 可选 section：只有 memory 索引非空时才追加，避免注入无意义的空块
     memories = context.get("memories", "")
     if memories:
-        sections.append(PROMPT_SECTIONS["memory"].format(memories=memories))
+        sections.append(build_memory_prompt(memories))
 
     # 用两个换行连接各片段，保持可读性
     return "\n\n".join(sections)
@@ -93,7 +104,7 @@ def assemble_system_prompt(context: dict) -> str:
 # ---------------------------------------------------------------------------
 
 _last_context_key = None  # 上一次的 context 序列化 key
-_last_prompt = None       # 上一次组装好的 prompt 结果
+_last_prompt = None        # 上一次组装好的 prompt 结果
 
 
 def get_system_prompt(context: dict) -> str:

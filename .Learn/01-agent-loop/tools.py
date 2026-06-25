@@ -228,18 +228,18 @@ def run_complete_task(task_id: str) -> str:
 
 
 # ------------------Multi Agents Tools ----------------
-from multi_agent import BUS, spawn_teammate_thread, new_request_id, list_teammates, resolve_request,lead_handle_messages
+from multi_agent import BUS, spawn_teammate_thread, new_request_id, list_teammates, resolve_request
 from protocol import InboxMessage, InboxMetadata, PendingRequest
 
 
-@tool("spawn_teammate", description="Spawn a teammate agent in a background thread.")
+@tool("spawn_teammate", description="[protocol] Spawn a teammate agent.")
 def run_spawn_teammate(name: str, role: str, prompt: str) -> str:
     tools = [t for t in TOOLS if t["name"] in _SUB_TOOL_NAMES]
     handlers = {name: TOOL_HANDLERS[name] for name in _SUB_TOOL_NAMES}
     return spawn_teammate_thread(name, role, prompt, tools, handlers)
 
 
-@tool("request_shutdown", description="Request a teammate to shut down gracefully.")
+@tool("request_shutdown", description="[protocol] Request a teammate to shut down.")
 def run_request_shutdown(teammate: str) -> str:
     req_id = new_request_id()
     msg = InboxMessage(
@@ -256,7 +256,7 @@ def run_request_shutdown(teammate: str) -> str:
     return f"Shutdown request sent to {teammate} (req: {req_id})"
 
 
-@tool("list_teammates", description="List all teammates.")
+@tool("list_teammates", description="[protocol] List all teammates.")
 def run_list_teammates() -> str:
     teammates = list_teammates()
     if not teammates:
@@ -264,7 +264,7 @@ def run_list_teammates() -> str:
     return "\n".join(f"  {t}" for t in teammates)
 
 
-@tool("request_plan", description="Lead asks a teammate to submit a plan for a task.")
+@tool("request_plan", description="[protocol] Assign a task to a teammate and request their plan.")
 def run_request_plan(teammate: str, task: str) -> str:
     BUS.send("lead", teammate, f"Please submit a plan for: {task}",
              "message")
@@ -277,7 +277,7 @@ class ReviewPlanInput(BaseModel):
     feedback: str = Field(default="", description="Optional feedback for the teammate")
 
 
-@tool("review_plan", args_schema=ReviewPlanInput, description="Approve or reject a submitted plan by request_id.")
+@tool("review_plan", args_schema=ReviewPlanInput, description="[protocol] REQUIRED when a plan arrives in inbox. Approve or reject a submitted plan by request_id.")
 def run_review_plan(request_id: str, approve: bool, feedback: str = "") -> str:
     request = BUS.pending_requests.get(request_id)
     if not request:
@@ -295,44 +295,35 @@ def run_review_plan(request_id: str, approve: bool, feedback: str = "") -> str:
     return f"Plan {'approved' if approve else 'rejected'} ({request_id})"
 
 
-@tool("send_message", description="Send a message to a teammate via MessageBus.")
+@tool("send_message", description="[informal] Send a casual chat message. Never use this for protocol conversation.")
 def run_send_message(to: str, content: str) -> str:
     BUS.send("lead", to, content)
     return f"Sent to {to}"
 
 
-@tool("check_inbox", description="Check Lead's inbox. Routes protocol responses via match_response.")
-def run_check_inbox() -> str:
-    msgs = lead_handle_messages(route_protocol=True)
-    if not msgs:
-        return "(inbox empty)"
-    lines = []
-    for m in msgs:
-        meta = m.get("metadata", {})
-        req_id = meta.get("request_id", "")
-        tag = f" [{m['type']} req:{req_id}]" if req_id else f" [{m['type']}]"
-        lines.append(f"  [{m['from']}]{tag} {m['content'][:200]}")
-    return "\n".join(lines)
+# 这个函数被注释掉了，因为 loop 中通过每轮循环都调用lead_handle_inbox函数，check_inbox已经实现，因此此方法已经冗余。
+# @tool("check_inbox", description="Check Lead's inbox. Routes protocol responses via match_response.")
+# def run_check_inbox() -> str:
+#     msgs = BUS.read_inbox("lead")
+#     if not msgs:
+#         return "(inbox empty)"
+#     lines = []
+#     for m in msgs:
+#         meta = m.metadata
+#         req_id = meta.request_id
+#         tag = f" [{m.msg_type} req:{req_id}]" if req_id else f" [{m.msg_type}]"
+#         lines.append(f"  [{m.sender}]{tag} {m.content[:200]}")
+#     return "\n".join(lines)
 
 
-@tool("submit_plan")
+@tool("submit_plan",description="[protocol] Submit a plan to the Lead for review and approval.")
 def run_submit_plan(from_agent: str, plan: str) -> str:
-    """
-    Submit a plan to the Lead for review and approval.
-
-    Note: This is a protocol-level request, not a code-level gate.
-    After submitting, the teammate's thread continues running — it can
-    still call bash/write/etc. Real enforcement relies on the model
-    waiting for the approval response before acting. Code-level tool
-    gating would require blocking the teammate's tool dispatch until
-    approval arrives.
-    """
     req_id = new_request_id()
     m = InboxMessage(
         sender=from_agent, target="lead",
         content=plan,
         msg_type=InboxMsgType.PLAN_APPROVAL_REQUEST,
-        metadata={"request_id": req_id},
+        metadata=InboxMetadata(request_id=req_id),
         ts=time.time(),
     )
     BUS.send_with_msg(m)
@@ -341,6 +332,26 @@ def run_submit_plan(from_agent: str, plan: str) -> str:
     )
     print(f"  \033[35m[protocol] plan_approval_request ({req_id})\033[0m")
     return f"Plan submitted (req: {req_id}). Waiting for Lead approval."
+
+
+class SubmitResultInput(BaseModel):
+    from_agent: str = Field(description="Your agent name")
+    summary: str = Field(description="Brief description of the task and outcome")
+    content: str = Field(description="The actual result — files created, output produced, key findings, etc.")
+
+
+@tool("submit_result", args_schema=SubmitResultInput, description="[protocol] Submit completed work results to Lead. Put the actual output in content, brief description in summary.")
+def run_submit_result(from_agent: str, summary: str, content: str) -> str:
+    m = InboxMessage(
+        sender=from_agent, target="lead",
+        content=content,
+        msg_type=InboxMsgType.RESULT,
+        metadata=InboxMetadata(summary=summary),
+        ts=time.time(),
+    )
+    BUS.send_with_msg(m)
+    print(f"  \033[35m[protocol] result submitted by {from_agent}\033[0m")
+    return f"Result submitted to Lead."
 
 
 # ------------------All Tools ----------------
@@ -357,9 +368,9 @@ _ALL_TOOLS = [
     # subagent tools
     spawn_subagent,
     # multi agent tools
-    run_spawn_teammate, run_send_message, run_check_inbox,
+    run_spawn_teammate, run_send_message,
     run_request_shutdown, run_request_plan, run_review_plan,
-    run_list_teammates,
+    run_submit_plan, run_submit_result, run_list_teammates,
 ]
 
 

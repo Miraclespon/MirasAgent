@@ -7,8 +7,6 @@ from config import TASKS_DIR
 
 from attr import dataclass, asdict
 
-from tools import TOOL_HANDLERS
-
 """
 状态机: 两个动作，三个状态
         pending ──claim──→ in_progress ──complete──→ completed
@@ -147,8 +145,9 @@ def start_background_task(block) -> str:
     bg_id = f"bg_{_bg_counter:04d}"
 
     def worker():
+        from tools import TOOL_HANDLERS
         from utils import execute_tool
-        result = execute_tool(block,TOOL_HANDLERS)
+        result = execute_tool(block, TOOL_HANDLERS)
         with background_lock:
             background_tasks[bg_id]["status"] = "completed"
             background_results[bg_id] = result

@@ -3,14 +3,9 @@ import random
 import threading
 import time
 
-from anthropic.types import stop_reason
-from jupyter_server.services import shutdown
-from openai.resources.skills.versions import content
-
 from config import MAILBOX_DIR, MODEL, active_teammates, client
 from protocol import InboxMessage, InboxMetadata, PendingRequest
 from protocol_types import InboxMsgStatus, InboxMsgType, response_type_of
-from utils import create_xml
 
 
 class MessageBus:
@@ -25,9 +20,10 @@ class MessageBus:
         inbox_file = MAILBOX_DIR / f"{msg.target}.jsonl"
         with open(inbox_file, "a", encoding="utf-8") as f:
             f.write(json.dumps(msg.to_dict(), ensure_ascii=False) + "\n")
+        one_line = msg.content.split("\n")[0][:80]
         print(
             f"  \033[33m[bus] {msg.sender} -> {msg.target}: "
-            f"{msg.content[:50]}\033[0m"
+            f"{one_line}\033[0m"
         )
 
     def send(
@@ -50,9 +46,10 @@ class MessageBus:
         inbox_file = MAILBOX_DIR / f"{to_agent}.jsonl"
         with open(inbox_file, "a", encoding="utf-8") as f:
             f.write(json.dumps(msg.to_dict(), ensure_ascii=False) + "\n")
+        one_line = content.split("\n")[0][:80]
         print(
             f"  \033[33m[bus] {from_agent} -> {to_agent}: "
-            f"{content[:50]}\033[0m"
+            f"{one_line}\033[0m"
         )
 
     def read_inbox(self, agent: str) -> list[InboxMessage]:
@@ -112,57 +109,64 @@ def resolve_request(
     )
 
 
-def lead_handle_messages(route_protocol: bool) -> list[str]:
+def lead_handle_inbox(route_protocol: bool = True) -> list[str]:
     """Lead 统一消费收件箱，路由协议消息，返回可注入上下文的摘要行列表。"""
+    from utils import create_xml
     msgs = BUS.read_inbox("lead")
     lines: list[str] = []
-    if route_protocol:
-        for msg in msgs:
-            req_id = msg.metadata.request_id
-            sender = msg.sender
+    if msgs:
+        print(f"  \033[35m[lead_inbox] {len(msgs)} msgs: {[(m.msg_type.value, m.metadata.request_id) for m in msgs]}\033[0m")
 
-            if msg.msg_type == InboxMsgType.RESULT:
-                lines.append(f"[teammate {sender}] "
-                             f"{create_xml(tag='Result', content=msg.content)}")
+    for msg in msgs:
+        req_id = msg.metadata.request_id
+        sender = msg.sender
 
-            elif msg.msg_type == InboxMsgType.MESSAGE:
-                lines.append(f"[teammate {sender}] "
-                             f"{create_xml(tag='Message', content=msg.content)}")
-            if req_id:
-                continue
-            elif msg.msg_type == InboxMsgType.SHUTDOWN_RESPONSE:
-                resolve_request(BUS, msg.msg_type, req_id, msg.metadata.approve)
-                active_teammates[sender] = not msg.metadata.approve
-                lines.append(f"[system] "
-                             f"{create_xml(tag=msg.msg_type, teammate=sender, 
-                                           content=msg.content, approved=msg.metadata.approve,
-                             )}")
-            elif msg.msg_type == InboxMsgType.PLAN_APPROVAL_REQUEST:
-                BUS.pending_requests[req_id] = PendingRequest(msg=msg)
-                lines.append(
-                    f"[teammate {sender}]:"
-                    f"{create_xml(
-                        tag='Plan',
-                        description="Plan needs review.Use tool review_plan to respond.",
-                        request_id=req_id,
-                        content=msg.content
-                    )}"
-                )
+        if msg.msg_type == InboxMsgType.RESULT:
+            lines.append(f"[teammate {sender}] "
+                         f"{create_xml(tag='Result', summary=msg.metadata.summary, content=msg.content)}")
 
-            elif msg.msg_type == InboxMsgType.PERMISSION_REQUEST:
-                BUS.pending_requests[req_id] = PendingRequest(msg=msg)
-                lines.append(
-                    f"[{sender} requested permission] "
-                    f"{create_xml(tag='Permission', content=msg.content, request_id=req_id)}")
+        elif msg.msg_type == InboxMsgType.MESSAGE:
+            lines.append(f"[teammate {sender}] "
+                         f"{create_xml(tag='Message', content=msg.content)}")
+        if req_id and not route_protocol:
+            continue
+        elif msg.msg_type == InboxMsgType.SHUTDOWN_RESPONSE:
+            resolve_request(BUS, msg.msg_type, req_id, msg.metadata.approve)
+            active_teammates[sender] = not msg.metadata.approve
+            lines.append(f"[system] "
+                         f"{create_xml(
+                             tag=msg.msg_type, teammate=sender,
+                             content=msg.content, 
+                             approved=msg.metadata.approve,
+                         )}")
+        # 计划通过请求
+        elif msg.msg_type == InboxMsgType.PLAN_APPROVAL_REQUEST:
+            BUS.pending_requests[req_id] = PendingRequest(msg=msg)
+            lines.append(
+                f"[teammate {sender}]:"
+                f"{create_xml(
+                    tag='Plan',
+                    description="Plan needs review.Use tool review_plan(request_id,True/False) to respond.",
+                    request_id=req_id,
+                    content=msg.content
+                )}"
+            )
 
-            elif msg.msg_type == InboxMsgType.IDLE_NOTIFICATION:
-                lines.append(f"[system] {sender} is idle")
+        elif msg.msg_type == InboxMsgType.PERMISSION_REQUEST:
+            BUS.pending_requests[req_id] = PendingRequest(msg=msg)
+            lines.append(
+                f"[{sender} requested permission] "
+                f"{create_xml(tag='Permission', content=msg.content, request_id=req_id)}")
 
-        return lines
+        elif msg.msg_type == InboxMsgType.IDLE_NOTIFICATION:
+            lines.append(f"[system] {sender} is idle")
+
+    return lines
 
 
 def teammate_handle_message(name: str, msg: InboxMessage, messages: list) -> bool:
     """处理收件箱中的一条消息，返回 True 表示队友应停止循环。"""
+    from utils import create_xml
     msg_type = msg.msg_type
     metadata = msg.metadata
     req_id = metadata.request_id
@@ -190,7 +194,7 @@ def teammate_handle_message(name: str, msg: InboxMessage, messages: list) -> boo
     elif msg_type == InboxMsgType.PLAN_APPROVAL_RESPONSE:
         if metadata.approve:
             text = create_xml(tag="Plan",
-                              description="[Plan approved]  Proceed with the task.",
+                              description="[Plan approved] Proceed with the task. When finished, use submit_result [protocol] to report what you've done.",
                               request_id=req_id)
         else:
             text = create_xml(tag="Plan",
@@ -216,9 +220,13 @@ def spawn_teammate_thread(
     if teammate in active_teammates:
         return f"Teammate '{teammate}' already exists"
 
-    system = (f"You are '{teammate}', a {role}. "
-              f"Use tools to complete tasks. "
-              f"Check inbox for protocol messages (shutdown_request, etc).")
+    from prompt import build_multi_agent_prompt
+
+    system = (
+        f"You are '{teammate}', a {role}. "
+        f"Use tools to complete tasks.\n"
+        f"{build_multi_agent_prompt()}"
+    )
 
     def run() -> None:
         messages = [{"role": "user", "content": prompt}]
@@ -257,7 +265,11 @@ def spawn_teammate_thread(
                 "role": "assistant",
                 "content": response.content
             })
-            # 如果 使用了工具，则处理结果
+            tool_names = [b.name for b in response.content if b.type == "tool_use"]
+            print(f"  \033[35m[{teammate}] stop_reason={response.stop_reason}, "
+                  f"tools={tool_names}\033[0m")
+            # 如果使用了工具，执行后不更新 last_msg_len，让循环自然检测到增长，
+            # 给 LLM 一次响应 tool_result 的机会（如 write_file → submit_result 链式调用）。
             if response.stop_reason == "tool_use":
                 results = []
                 for block in response.content:
@@ -270,8 +282,9 @@ def spawn_teammate_thread(
                             "content": str(output),
                         })
                 messages.append({"role": "user", "content": results})
-            # 更新消息长度
-            last_msg_len = len(messages)
+            else:
+                # 仅 end_turn 时更新，之后若无新 inbox 消息则进入 idle
+                last_msg_len = len(messages)
 
         summary = "Done."
         for msg in reversed(messages):

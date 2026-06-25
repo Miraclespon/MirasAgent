@@ -10,26 +10,22 @@ from compact import (
     compact_history, reactive_compact, estimate_size,
 )
 from task import should_run_background, start_background_task, collect_background_results
-from multi_agent import lead_handle_messages
+from multi_agent import lead_handle_inbox
 
-from utils import execute_tool
+from utils import execute_tool, create_xml
 
 
 def agent_loop(messages: list, context: dict):
     reactive_retries = 0
     rounds_since_todo = 0
     todo_list_flag = False
-
     # 从运行时上下文组装 system prompt（含 skills、memory 索引等）
-    system = get_system_prompt(context)
-
-    # 注入收件箱消息到本轮上下文
-    inbox_lines = lead_handle_messages(route_protocol=True)
-    if inbox_lines:
-        messages.append({"role": "user",
-                         "content": "[Inbox]\n" + "\n".join(inbox_lines)})
-
     while True:
+        system = get_system_prompt(context)
+        inbox_lines = lead_handle_inbox(route_protocol=True)
+        if inbox_lines:
+            messages.append({"role": "user",
+                             "content": create_xml("Inbox", lines=inbox_lines)})
         # 压缩前先深拷贝一份，用于 turn 结束后提取记忆
         pre_compress = copy.deepcopy(messages)
 
@@ -45,7 +41,8 @@ def agent_loop(messages: list, context: dict):
 
         # 处理长任务时，提醒 LLM 更新 todo 状态
         if rounds_since_todo >= 3 and todo_list_flag and messages:
-            messages.append({"role": "user", "content": "<reminder>Update your todos.</reminder>"})
+            reminder_content = "Update your todos."
+            messages.append({"role": "user", "content": create_xml("Reminder", reminder_content)})
             rounds_since_todo = 0
             todo_list_flag = False
 
@@ -56,7 +53,7 @@ def agent_loop(messages: list, context: dict):
                 system=system,
                 messages=messages,
                 tools=TOOLS,
-                max_tokens=8192,
+                max_tokens=16000,
             )
             reactive_retries = 0
         except Exception as e:
@@ -81,6 +78,15 @@ def agent_loop(messages: list, context: dict):
             if force:
                 messages.append({"role": "user", "content": force})
                 continue
+            # 多 Agent 场景：有活跃队友时不要退出，提醒 Lead 继续等待
+            from config import active_teammates
+            if any(active_teammates.values()):
+                reminder_content = ("You have active teammates. Wait for their protocol messages in inbox. Do NOT end "
+                                    "the turn.")
+                messages.append({"role": "user",
+                                 "content": create_xml("Reminder", reminder_content)})
+                continue
+
             # 从本轮对话中提取新记忆 + 合并整理
             extract_memories(pre_compress)
             consolidate_memories()
@@ -113,8 +119,8 @@ def agent_loop(messages: list, context: dict):
                                 "content": f"[Background task {bg_id} started] "
                                            f"Command: {block.input.get('command', '')}. "
                                            f"Result will be available when complete."})
-            else: # 同步工具调用
-                output = execute_tool(block,TOOL_HANDLERS)
+            else:  # 同步工具调用
+                output = execute_tool(block, TOOL_HANDLERS)
                 # print(str(output)[:200])
                 # 如果工具调用是 todo_write，则标记为 todo_list_flag
                 if block.name == "todo_write":
@@ -125,7 +131,6 @@ def agent_loop(messages: list, context: dict):
                     messages[:] = compact_history(messages)
                     compact_happened = True
                     break
-
 
                 # hook：工具调用后（日志、大输出告警等）
                 trigger_hooks("PostToolUse", block, output)
@@ -144,7 +149,6 @@ def agent_loop(messages: list, context: dict):
         messages.append({"role": "user", "content": user_content})
         # 每轮结束后更新 context 和 system prompt（skills、记忆索引可能已变化）
         context = update_context(context, messages)
-        system = get_system_prompt(context)
 
 
 if __name__ == "__main__":
@@ -166,9 +170,10 @@ if __name__ == "__main__":
             if getattr(block, "type", None) == "text":
                 print(block.text)
         # 检查收件箱：路由协议消息，注入摘要到 history
-        inbox_lines = lead_handle_messages()
+        inbox_lines = lead_handle_inbox(route_protocol=True)
+        print(f"  \033[35m[main] lead_handle_inbox returned {len(inbox_lines)} lines\033[0m")
         if inbox_lines:
             history.append({"role": "user",
-                            "content": "[Inbox]\n" + "\n".join(inbox_lines)})
+                            "content": create_xml("Inbox", lines=inbox_lines)})
             print(f"\n\033[33m[Inbox: {len(inbox_lines)} messages injected]\033[0m")
         print()
