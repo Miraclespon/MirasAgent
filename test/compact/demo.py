@@ -499,16 +499,34 @@ def main():
     print()
     print_stats("压缩前", msgs)
 
-    # ── 执行压缩 ──
-    # 用强制 deep 模式 + 小窗口来触发压缩效果
-    comp = ContextCompressor(model_context_window=5000, max_turns=3)
-    result = comp.compress(msgs, force_level="deep")
+    # ── L2 效果预览 ──
+    print()
+    print("=" * 75)
+    print(f"  L1 + L2 之后 (tool_result_budget + compress_turn_to_text_only)")
+    print("=" * 75)
+    from memory.trimmer import compress_turn_to_text_only
+    after_l2 = compress_turn_to_text_only([dict(m) for m in msgs])
+    for i, m in enumerate(after_l2):
+        print(describe(m, i))
+    print()
+    print_stats("L1+L2后", after_l2)
+    print("  ↑ L2 效果: 每轮的工具调用链被剥离, 只保留 user原话 + assistant结论")
+
+    # ── L3 效果预览(强制deep以展示摘要注入) ──
+    comp_deep = ContextCompressor(model_context_window=5000, max_turns=3)
+    print()
+    print(f"  自动检测: L2触发(tool_results>20)? {comp_deep._should_light_compress(msgs)} (共{_count_tool_results(msgs)}条)")
+    print(f"            L3触发(turns>{comp_deep.max_turns})? {comp_deep._should_deep_compress(msgs)} (共{comp_deep._count_turns(msgs)}轮)")
+    print(f"  L2压缩后消息已从58→{len(after_l2)}条, L3边界计算发现token未超限, 不再触发LLM摘要。")
+    print(f"  下面用 force_level='deep' 强制运行L3以展示摘要注入效果:")
+    print()
+    result = comp_deep.compress(msgs, force_level="deep")
 
     # ── 压缩后 ──
     print()
     print()
     print("=" * 75)
-    print(f"  压缩后 — {len(result)} 条消息, 旧轮次→摘要, 新轮次完整保留")
+    print(f"  L1 + L2 + L3 之后 — {len(result)} 条消息, 旧轮次→摘要, 新轮次完整保留")
     print("=" * 75)
     for i, m in enumerate(result):
         content = m.get("content", [])

@@ -36,17 +36,37 @@ class ContextCompressor:
     # ── public API ──
 
     def compress(self, messages: list, force_level: str | None = None) -> list:
-        """Unified entry point. Runs the compression pipeline."""
+        """Unified entry point. Runs the compression pipeline.
+
+        L1 (budget) always runs first.
+        Then L2 (light) runs if tool_results > threshold AND deep is not forced.
+        Then L3 (deep) runs if rounds/tokens exceed threshold OR forced.
+        L2 and L3 are sequential, not exclusive — L2 cleans intra-turn,
+        L3 handles cross-turn trim+summarize+inject.
+        """
+        # L1: always
         messages = tool_result_budget(messages)
 
-        if force_level == "light":
+        # Determine what to run
+        run_l2 = False
+        run_l3 = False
+
+        if force_level == "deep":
+            run_l3 = True
+        elif force_level == "light":
+            run_l2 = True
+        else:
+            # Auto-detect: L2 runs if trigger met, L3 runs if trigger met
+            run_l2 = self._should_light_compress(messages)
+            run_l3 = self._should_deep_compress(messages)
+
+        # L2: light compress (no LLM) — strip tool chains from completed turns
+        if run_l2:
             messages = self._light_compress(messages)
-        elif force_level == "deep":
+
+        # L3: deep compress (LLM) — trim old turns + summarize + inject
+        if run_l3:
             messages = self._deep_compress(messages)
-        elif self._should_deep_compress(messages):
-            messages = self._deep_compress(messages)
-        elif self._should_light_compress(messages):
-            messages = self._light_compress(messages)
 
         return messages
 
