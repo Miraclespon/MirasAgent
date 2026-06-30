@@ -12,4 +12,5 @@ class CompactTool(BaseTool):
     args_schema = CompactArgs
 
     def execute(self, focus: str = "") -> ToolResult:
-        return ToolResult.success("[Compacted]")
+        # Return sentinel — agent_loop detects this and triggers compressor.compress(force_level="deep")
+        return ToolResult.success("[COMPACT_TRIGGER]")

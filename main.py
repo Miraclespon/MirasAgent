@@ -5,10 +5,8 @@ from tools import TOOLS, ToolManager
 from hooks import load_hooks, trigger_hooks
 from prompt import update_context, get_system_prompt
 from memory import extract_memories, consolidate_memories
-from compact import (
-    tool_result_budget, snip_compact, micro_compact,
-    compact_history, reactive_compact, estimate_size,
-)
+from compact import tool_result_budget, estimate_size
+from memory import ContextCompressor
 from task import should_run_background, start_background_task, collect_background_results
 from multi_agent import lead_handle_inbox
 
@@ -65,6 +63,8 @@ def agent_loop(messages: list, context: dict):
 
         _skill_router_initialized = True
 
+    compressor = ContextCompressor()
+
     while True:
         system = get_system_prompt(context)
         inbox_lines = lead_handle_inbox(route_protocol=True)
@@ -74,15 +74,8 @@ def agent_loop(messages: list, context: dict):
         # 压缩前先深拷贝一份，用于 turn 结束后提取记忆
         pre_compress = copy.deepcopy(messages)
 
-        # 上下文管理：L0-L2 无 LLM 参与
-        messages[:] = tool_result_budget(messages)
-        messages[:] = snip_compact(messages)
-        messages[:] = micro_compact(messages)
-
-        # 如果仍然超出上下文限制，则进行 LLM 参与的上下文压缩
-        if estimate_size(messages) > CONTEXT_LIMIT:
-            print("[auto compact]")
-            messages[:] = compact_history(messages)
+        # 上下文管理：L1-L3 统一入口
+        messages[:] = compressor.compress(messages)
 
         # 处理长任务时，提醒 LLM 更新 todo 状态
         if rounds_since_todo >= 3 and todo_list_flag and messages:
@@ -106,7 +99,7 @@ def agent_loop(messages: list, context: dict):
             if ("prompt_too_long" in str(e).lower() or "too many tokens" in str(
                     e).lower()) and reactive_retries < MAX_REACTIVE_RETRIES:
                 print("[reactive compact]")
-                messages[:] = reactive_compact(messages)
+                messages[:] = compressor.reactive_compact(messages)
                 reactive_retries += 1
                 continue
             raise
@@ -173,9 +166,10 @@ def agent_loop(messages: list, context: dict):
 
                 # 如果工具调用是 compact，压缩后直接重试，不追加 tool_result
                 if block.name == "compact":
-                    messages[:] = compact_history(messages)
-                    compact_happened = True
-                    break
+                    if result.status == "success" and result.result == "[COMPACT_TRIGGER]":
+                        messages[:] = compressor.compress(messages, force_level="deep")
+                        compact_happened = True
+                        break
 
                 # Build content from ToolResult
                 if result.ext_data.get("truncated"):

@@ -1,8 +1,11 @@
-"""L4 compaction prompt — generates the system instruction for conversation summarization."""
+"""LLM summarization for context compression — prompt construction, model call, response parsing."""
+
+import json
+from model.llm import client, MODEL
 
 
 def build_compact_instruction() -> str:
-    """Return the L4 compact system instruction requiring <analysis>/<summary> format."""
+    """Return the L3 compact system instruction requiring <analysis>/<summary> format."""
     return (
         "CRITICAL: Text-only response. You MUST NOT call any tools.\n"
         "- Do NOT use Read, Bash, Grep, Glob, Edit, Write, or any other tool.\n"
@@ -69,3 +72,53 @@ def build_compact_instruction() -> str:
         "in the format: \"The user last said: '...'\". This exact quote ensures the next turn has "
         "precise context of where the conversation left off.]"
     )
+
+
+def _parse_summary(full_text: str) -> str:
+    """Extract <summary> content, discarding <analysis>."""
+    if "<summary>" in full_text and "</summary>" in full_text:
+        start = full_text.index("<summary>") + len("<summary>")
+        end = full_text.index("</summary>", start)
+        return full_text[start:end].strip()
+    if "</analysis>" in full_text:
+        return full_text[full_text.index("</analysis>") + len("</analysis>"):].strip()
+    return full_text
+
+
+def summarize(messages_to_summarize: list, max_chars=80_000) -> str:
+    """Send messages to LLM for summarization. Returns the parsed <summary> text."""
+    conversation = json.dumps(messages_to_summarize, default=str)[:max_chars]
+    instruction = build_compact_instruction()
+    prompt = instruction + "\n\n--- Conversation History ---\n" + conversation
+
+    response = client.messages.create(
+        model=MODEL,
+        messages=[{"role": "user", "content": prompt}],
+        max_tokens=4000,
+    )
+
+    full_text = "\n".join(
+        getattr(block, "text", "")
+        for block in response.content
+        if getattr(block, "type", None) == "text"
+    ).strip() or "(empty summary)"
+
+    return _parse_summary(full_text)
+
+
+def fallback_summary(messages_to_summarize: list) -> str:
+    """Degraded summary: concatenate user texts when LLM is unavailable."""
+    user_texts = []
+    for msg in messages_to_summarize:
+        if msg.get("role") != "user":
+            continue
+        content = msg.get("content", [])
+        if not isinstance(content, list):
+            continue
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "text":
+                text = block.get("text", "")
+                if text and len(text) > 5:
+                    user_texts.append(text)
+                    break
+    return "User messages: " + "; ".join(user_texts[:20]) if user_texts else "(no user messages)"
