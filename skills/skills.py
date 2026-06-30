@@ -56,3 +56,4 @@ skills = SkillManager()
 # Backward-compatible aliases
 list_skills = skills.list
 load_skill = skills.load
+
