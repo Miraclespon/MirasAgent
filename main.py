@@ -12,7 +12,16 @@ from compact import (
 from task import should_run_background, start_background_task, collect_background_results
 from multi_agent import lead_handle_inbox
 
-from utils import execute_tool, create_xml
+from utils.utils import execute_tool, create_xml
+
+from config import (BUILTIN_SKILLS_DIR, SKILLS_INDEX_DIR, EMBED_MODEL_PATH,
+                    RERANK_MODEL_PATH, EMBED_BACKEND, RERANK_BACKEND)
+from prompt.prompt import get_builder
+from model.embedders import RemoteEmbedder
+from model.rerankers import RemoteReranker
+from skills.skill_encoder import LocalEmbedder
+from skills.skill_reranker import LocalReranker
+from skills.skill_router import SkillRouter
 
 
 def agent_loop(messages: list, context: dict):
@@ -20,6 +29,42 @@ def agent_loop(messages: list, context: dict):
     rounds_since_todo = 0
     todo_list_flag = False
     # 从运行时上下文组装 system prompt（含 skills、memory 索引等）
+
+    # Initialize SkillRouter and inject into PromptBuilder (once)
+    _skill_router_initialized = False
+    if not _skill_router_initialized:
+        if EMBED_BACKEND == "remote":
+            from config import EMBED_API_URL, EMBED_API_KEY, EMBED_MODEL_NAME, EMBED_API_FORMAT
+            embedder = RemoteEmbedder(EMBED_API_URL, EMBED_API_KEY, EMBED_MODEL_NAME, api_format=EMBED_API_FORMAT)
+        else:
+            embedder = LocalEmbedder(str(EMBED_MODEL_PATH))
+
+        if RERANK_BACKEND == "remote":
+            from config import RERANK_API_URL, RERANK_API_KEY, RERANK_MODEL_NAME
+            reranker = RemoteReranker(RERANK_API_URL, RERANK_API_KEY, RERANK_MODEL_NAME)
+        elif RERANK_BACKEND == "llm":
+            from config import client, MODEL
+            def llm_call(prompt):
+                resp = client.messages.create(model=MODEL, max_tokens=1024,
+                                              messages=[{"role": "user", "content": prompt}])
+                return resp.content[0].text
+            from model.rerankers import LLMReranker
+            reranker = LLMReranker(llm_call)
+        else:
+            reranker = LocalReranker(str(RERANK_MODEL_PATH))
+
+        router = SkillRouter(
+            embedder=embedder, reranker=reranker,
+            builtin_dir=str(BUILTIN_SKILLS_DIR), index_dir=str(SKILLS_INDEX_DIR),
+        )
+        router.startup()
+
+        builder = get_builder()
+        builder.set_skill_provider(router.route)
+        builder.set_skill_map(router._skill_map)
+
+        _skill_router_initialized = True
+
     while True:
         system = get_system_prompt(context)
         inbox_lines = lead_handle_inbox(route_protocol=True)
