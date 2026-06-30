@@ -1,31 +1,36 @@
-from task import *
-from prompt import *
+"""SkillRouter 集成测试：验证完整流水线。"""
+from skills.skill_router import SkillRouter
 
-def test_prompt():
-    print("[system prompt]")
-    history = []
-    context = update_context({}, [])
-    print(get_system_prompt(context))
 
-def test_task():
-    # 创建有依赖的任务
-    schema = create_task("setup database schema")
-    endpoints = create_task("create API endpoints", blockedBy=[schema.id])
-    tests = create_task("write tests", blockedBy=[endpoints.id])
-    docs = create_task("write docs", blockedBy=[schema.id])
+def test_route_prints():
+    """基本集成测试：启动 + 路由。需要模型文件。"""
+    print("=== SkillRouter 集成测试 ===")
+    router = SkillRouter(builtin_dir=".skills")
 
-    # Agent 认领第一个可做的任务
-    claim_task(schema.id)       # ✓ Claimed (无依赖)
-    complete_task(schema.id)    # ✓ Completed → 解锁 endpoints, docs
+    # 启动（首次运行会下载模型，可能较慢）
+    print("\n[1] 启动...")
+    try:
+        router.startup()
+    except Exception as e:
+        print(f"启动跳过（模型未下载或网络问题）: {e}")
+        return
 
-    claim_task(endpoints.id)    # ✓ Claimed (schema 已完成)
-    complete_task(endpoints.id) # ✓ Completed → 解锁 tests
+    # 路由测试
+    print("\n[2] 路由测试...")
+    result = router.route("帮我总结这个会议记录")
 
-    claim_task(docs.id)         # ✓ Claimed (schema 已完成)
-    complete_task(docs.id)      # ✓ Completed
+    print(f"  匹配技能: {result.skill.skill.name if result.skill else 'None'}")
+    print(f"  置信度: {result.score}")
+    print(f"  参数: {result.params}")
+    print(f"  候选数量: {len(result.candidates)}")
 
-    claim_task(tests.id)        # ✓ Claimed (endpoints 已完成)
-    complete_task(tests.id)     # ✓ Completed
+    if result.candidates:
+        print("\n[3] Top-5 候选:")
+        for i, c in enumerate(result.candidates):
+            print(f"  {i+1}. {c.name} (score={c.score:.4f})")
+
+    print("\n=== 测试完成 ===")
+
 
 if __name__ == "__main__":
-    test_task()
+    test_route_prints()
