@@ -1,5 +1,5 @@
 """
-Reranker 精排：对候选技能用 Causal LM 逐一打分重排。
+Reranker 精排：支持 LLM 远程打分和本地模型两种后端。
 """
 
 from __future__ import annotations
@@ -7,9 +7,10 @@ from __future__ import annotations
 from typing import Dict, List, Any
 
 import torch
-import torch.nn.functional as F
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
+from common.log import logger
+from model.rerankers import BaseReranker
 from skills.skill_format import format_rerank_prompt
 
 
@@ -36,12 +37,12 @@ def _tokenize_reranker_text(text: str, tokenizer, prefix_tokens,
     return prefix_tokens + inputs["input_ids"] + suffix_tokens
 
 
-class SkillReranker:
-    """用 0.6B Causal LM 对候选技能进行精排。"""
+class LocalReranker(BaseReranker):
+    """本地 Causal LM 重排器。"""
 
     def __init__(self, model_path: str, device: str = "auto",
                  max_length: int = 4096, batch_size: int = 8,
-                 dtype: torch.dtype = torch.bfloat16):
+                 dtype: torch.dtype = torch.float32):
         self.max_length = max_length
         self.batch_size = batch_size
 
@@ -52,11 +53,12 @@ class SkillReranker:
         else:
             self.device = torch.device(device)
 
+        logger.info(f"[LocalReranker] 加载模型: {model_path}")
         self.tokenizer = AutoTokenizer.from_pretrained(
             model_path, padding_side="left", trust_remote_code=True,
         )
         self.model = AutoModelForCausalLM.from_pretrained(
-            model_path, torch_dtype=dtype, trust_remote_code=True,
+            model_path, dtype=dtype, trust_remote_code=True,
         )
         if (self.tokenizer.pad_token is None
                 and self.tokenizer.eos_token is not None):
@@ -65,24 +67,17 @@ class SkillReranker:
         self.model.to(self.device).eval()
         self._prefix_tokens, self._suffix_tokens = \
             _get_reranker_template_tokens(self.tokenizer)
+        logger.info(f"[LocalReranker] 模型就绪，设备={self.device}")
 
     def rerank(self, query: str, candidates: List[Dict[str, Any]],
                top_n: int = 5) -> List[Dict[str, Any]]:
-        """
-        对候选列表逐一打分并重排。
-
-        candidates: [{"skill_id", "name", "description", "file_path", ...}]
-        返回: [{"skill_id", "name", "score", "metadata"}, ...] 按 score 降序
-        """
         if not candidates:
             return []
 
         scores = self._score_candidates(query, candidates)
-
         ranked = sorted(
             zip(candidates, scores), key=lambda x: x[1], reverse=True
         )
-
         result = []
         for c, s in ranked[:top_n]:
             result.append({
@@ -146,3 +141,14 @@ class SkillReranker:
             scores.extend(batch_scores)
 
         return scores
+
+
+class SkillReranker:
+    """Reranker 门面：委托给 LLM/本地 后端。"""
+
+    def __init__(self, reranker: BaseReranker):
+        self._reranker = reranker
+
+    def rerank(self, query: str, candidates: List[Dict[str, Any]],
+               top_n: int = 5) -> List[Dict[str, Any]]:
+        return self._reranker.rerank(query, candidates, top_n)

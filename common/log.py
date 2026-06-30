@@ -1,9 +1,14 @@
 import logging
 import sys
 import io
+from pathlib import Path
 
 
-def _reset_logger(log):
+_LOG_DIR = Path(__file__).parent.parent / ".log"
+_LOG_DIR.mkdir(exist_ok=True)
+
+
+def _reset_logger(log, name="run"):
     for handler in log.handlers:
         handler.close()
         log.removeHandler(handler)
@@ -20,7 +25,8 @@ def _reset_logger(log):
             datefmt="%Y-%m-%d %H:%M:%S",
         )
     )
-    file_handle = logging.FileHandler("run.log", encoding="utf-8")
+    log_path = _LOG_DIR / f"{name}.log"
+    file_handle = logging.FileHandler(str(log_path), encoding="utf-8")
     file_handle.setFormatter(
         logging.Formatter(
             "[%(levelname)s][%(asctime)s][%(filename)s:%(lineno)d] - %(message)s",
@@ -31,12 +37,12 @@ def _reset_logger(log):
     log.addHandler(console_handle)
 
 
-def _get_logger():
-    log = logging.getLogger("log")
-    _reset_logger(log)
+def _get_logger(name="run"):
+    log = logging.getLogger(f"log.{name}")
+    _reset_logger(log, name)
     log.setLevel(logging.INFO)
     return log
 
 
-# 日志句柄
-logger = _get_logger()
+# default
+logger = _get_logger("run")

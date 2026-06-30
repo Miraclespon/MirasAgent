@@ -1,17 +1,15 @@
 """
 技能的前置元数据解析。
 """
-
 import re
 import json
 from typing import Dict, Any, Optional, List
-from agent.skills.types import SkillMetadata, SkillInstallSpec
+from type.skills_types import SkillPackageInfo, SkillInstallSpec
 
 
 def parse_frontmatter(content: str) -> Dict[str, Any]:
     """
     从 Markdown 内容中解析 YAML 风格的前置元数据。
-
     返回前置元数字段组成的字典。
     """
     frontmatter = {}
@@ -67,7 +65,7 @@ def parse_frontmatter(content: str) -> Dict[str, Any]:
     return frontmatter
 
 
-def parse_metadata(frontmatter: Dict[str, Any]) -> Optional[SkillMetadata]:
+def parse_metadata(frontmatter: Dict[str, Any]) -> Optional[SkillPackageInfo]:
     """
     从前置元数据中解析技能元数据。
 
@@ -87,8 +85,7 @@ def parse_metadata(frontmatter: Dict[str, Any]) -> Optional[SkillMetadata]:
     if not isinstance(metadata_raw, dict):
         return None
 
-    # 解包嵌套的命名空间（例如 {"openclaw": {...}} 或 {"cowagent": {...}}）
-    meta_obj = _unwrap_metadata_namespace(metadata_raw)
+    meta_obj = metadata_raw
 
     # 解析安装规格
     install_specs = []
@@ -126,7 +123,7 @@ def parse_metadata(frontmatter: Dict[str, Any]) -> Optional[SkillMetadata]:
         for key, value in requires_raw.items():
             requires[key] = _normalize_string_list(value)
 
-    return SkillMetadata(
+    return SkillPackageInfo(
         always=meta_obj.get('always', False),
         default_enabled=meta_obj.get('default_enabled', True),
         skill_key=meta_obj.get('skillKey'),
@@ -137,25 +134,6 @@ def parse_metadata(frontmatter: Dict[str, Any]) -> Optional[SkillMetadata]:
         requires=requires,
         install=install_specs,
     )
-
-
-_KNOWN_METADATA_NAMESPACES = {"cowagent", "openclaw"}
-
-
-def _unwrap_metadata_namespace(metadata_raw: Dict[str, Any]) -> Dict[str, Any]:
-    """
-    解包单键命名空间包装器，例如 {"cowagent": {...}} 或 {"openclaw": {...}}。
-    如果顶层字典恰好只有一个键且匹配已知命名空间，则返回内部字典。
-    否则原样返回原始字典。
-    """
-    keys = set(metadata_raw.keys())
-    ns_keys = keys & _KNOWN_METADATA_NAMESPACES
-    if len(ns_keys) == 1 and len(keys) == 1:
-        ns = ns_keys.pop()
-        inner = metadata_raw[ns]
-        if isinstance(inner, dict):
-            return inner
-    return metadata_raw
 
 
 def _normalize_string_list(value: Any) -> List[str]:

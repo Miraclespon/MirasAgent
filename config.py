@@ -3,21 +3,37 @@ import threading
 from pathlib import Path
 
 from dotenv import load_dotenv
-from anthropic import Anthropic
+from model.llm import client, MODEL, chat
 
-WORKDIR = Path.cwd()
+WORKDIR = Path(__file__).parent.resolve()
 SKILLS_DIR = WORKDIR / ".skills"
 TRANSCRIPT_DIR = WORKDIR / ".transcripts"
 TOOL_RESULTS_DIR = WORKDIR / ".task_outputs" / "tool-results"
 
 load_dotenv(WORKDIR / '.env', override=True)
 
-client = Anthropic(
-    base_url=os.getenv('BASE_URL', 'https://api.deepseek.com/anthropic'),
-    api_key=os.getenv('API_KEY'),
-)
+# -------------------------skill router-------------------
+# 本地模型（回退方案）
+EMBED_MODEL_PATH = WORKDIR / ".model" / "SkillRouter-Embedding-0.6B"
+RERANK_MODEL_PATH = WORKDIR / ".model" / "SkillRouter-Reranker-0.6B"
 
-MODEL = os.getenv('MODEL_NAME', 'deepseek-v4-flash')
+# 远程 Embedding API（优先使用）
+EMBED_API_URL = os.getenv("EMBED_API_URL", "https://api.siliconflow.cn/v1/embeddings")
+EMBED_API_KEY = os.getenv("EMBED_API_KEY", "")
+EMBED_MODEL_NAME = os.getenv("EMBED_MODEL_NAME", "BAAI/bge-large-zh-v1.5")
+EMBED_BACKEND = os.getenv("EMBED_BACKEND", "remote")  # "remote" | "local"
+EMBED_API_FORMAT = os.getenv("EMBED_API_FORMAT", "openai")  # "openai" | "dashscope"
+
+# 远程 Reranker
+RERANK_BACKEND = os.getenv("RERANK_BACKEND", "llm")  # "remote" | "llm" | "local"
+RERANK_API_URL = os.getenv("RERANK_API_URL", "")
+RERANK_API_KEY = os.getenv("RERANK_API_KEY", "")
+RERANK_MODEL_NAME = os.getenv("RERANK_MODEL_NAME", "qwen3-rerank")
+
+SKILLS_INDEX_DIR = WORKDIR / ".skills_index"
+BUILTIN_SKILLS_DIR = SKILLS_DIR
+CUSTOM_SKILLS_DIR = WORKDIR / ".skills_custom"
+
 
 # context compaction
 CONTEXT_LIMIT = 50000

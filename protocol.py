@@ -1,6 +1,6 @@
 from pyarrow._dataset import Dataset
 
-from protocol_types import InboxMsgType, InboxMsgStatus, response_type_of
+from type.protocol_types import InboxMsgType, InboxMsgStatus
 from attr import dataclass
 
 

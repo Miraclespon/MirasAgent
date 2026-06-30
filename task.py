@@ -7,7 +7,7 @@ from pathlib import Path
 from attr import dataclass, asdict
 
 from config import TASKS_DIR
-from task_types import TaskStatus
+from type.task_types import TaskStatus
 
 """
 状态机: 两个动作，三个状态
@@ -172,7 +172,7 @@ def start_background_task(block) -> str:
 
     def worker():
         from tools import TOOL_HANDLERS
-        from utils import execute_tool
+        from utils.utils import execute_tool
         result = execute_tool(block, TOOL_HANDLERS)
         with background_lock:
             background_tasks[bg_id]["status"] = TaskStatus.COMPLETED

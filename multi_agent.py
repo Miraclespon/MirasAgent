@@ -2,13 +2,13 @@ import json
 import random
 import threading
 import time
-from protocol_types import AgentStatus
+from type.protocol_types import AgentStatus
 from config import MAILBOX_DIR, MODEL, active_teammates, client
 from protocol import InboxMessage, InboxMetadata, PendingRequest
-from protocol_types import InboxMsgStatus, InboxMsgType, response_type_of
+from type.protocol_types import InboxMsgStatus, InboxMsgType, response_type_of
 from config import IDLE_TIMEOUT, IDLE_POLL_INTERVAL
 from task import scan_unclaimed_tasks, claim_task
-from utils import create_xml, execute_tool
+from utils.utils import create_xml, execute_tool
 
 
 class MessageBus:
@@ -175,7 +175,7 @@ def lead_handle_inbox(route_protocol: bool = True) -> list[str]:
 
 def teammate_handle_message(name: str, msg: InboxMessage, messages: list) -> bool:
     """处理收件箱中的一条消息，返回 True 表示队友应停止循环。"""
-    from utils import create_xml
+    from utils.utils import create_xml
     msg_type = msg.msg_type
     metadata = msg.metadata
     req_id = metadata.request_id

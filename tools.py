@@ -5,9 +5,9 @@ import time
 from pathlib import Path
 from langchain_core.tools import tool
 from config import WORKDIR, _SUB_TOOL_NAMES
-from protocol_types import InboxMsgType, InboxMsgStatus
+from type.protocol_types import InboxMsgType, InboxMsgStatus
 from pydantic import BaseModel, Field
-from utils import create_xml
+from utils.utils import create_xml
 
 def safe_path(path_str: str) -> Path:
     p = (WORKDIR / path_str).resolve()

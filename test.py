@@ -1,11 +1,17 @@
 """SkillRouter 集成测试：验证完整流水线。"""
 from skills.skill_router import SkillRouter
+from config import BUILTIN_SKILLS_DIR, EMBED_MODEL_PATH, RERANK_MODEL_PATH, SKILLS_INDEX_DIR
 
 
 def test_route_prints():
     """基本集成测试：启动 + 路由。需要模型文件。"""
     print("=== SkillRouter 集成测试 ===")
-    router = SkillRouter(builtin_dir=".skills")
+    router = SkillRouter(
+        builtin_dir=str(BUILTIN_SKILLS_DIR),
+        embed_model_path=str(EMBED_MODEL_PATH),
+        rerank_model_path=str(RERANK_MODEL_PATH),
+        index_dir=str(SKILLS_INDEX_DIR),
+    )
 
     # 启动（首次运行会下载模型，可能较慢）
     print("\n[1] 启动...")
