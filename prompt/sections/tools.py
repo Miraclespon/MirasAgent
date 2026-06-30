@@ -17,7 +17,7 @@ def build(builder, query=None, **_kw) -> str:
             name = getattr(t, "name", str(t))
             desc = getattr(t, "description", "") or ""
         if desc:
-            desc = desc.split("\n")[0][:80]
+            desc = desc.split("\n")[0][:200]
         lines.append(f"- {name}: {desc}" if desc else f"- {name}")
 
     lines.extend([
