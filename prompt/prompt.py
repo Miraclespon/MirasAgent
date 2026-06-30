@@ -1,6 +1,6 @@
 import json
 
-from skills import list_skills
+from skills.skills import list_skills
 from memory import read_memory_index
 from tools import TOOLS
 from config import *
