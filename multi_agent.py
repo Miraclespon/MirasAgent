@@ -2,13 +2,21 @@ import json
 import random
 import threading
 import time
+from pathlib import Path
+
 from type.protocol_types import AgentStatus
-from config import MAILBOX_DIR, MODEL, active_teammates, client
+from config import WORKDIR, MODEL, client
 from protocol import InboxMessage, InboxMetadata, PendingRequest
 from type.protocol_types import InboxMsgStatus, InboxMsgType, response_type_of
-from config import IDLE_TIMEOUT, IDLE_POLL_INTERVAL
 from task import scan_unclaimed_tasks, claim_task
 from utils.utils import create_xml, execute_tool
+
+# ═══ multi-agent 模块配置 ═══
+MAILBOX_DIR = WORKDIR / ".mailbox"
+MAILBOX_DIR.mkdir(exist_ok=True)
+active_teammates: dict[str, bool] = {}   # Track spawned teammates
+IDLE_POLL_INTERVAL = 5   # seconds
+IDLE_TIMEOUT = 60         # seconds
 
 
 class MessageBus:

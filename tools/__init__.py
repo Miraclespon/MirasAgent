@@ -8,6 +8,7 @@ Exports:
     TOOL_HANDLERS — [backward compat] name -> BaseTool instance dict
 """
 
+from .config import _SUB_TOOL_NAMES
 from .base import BaseTool, ToolResult
 from .manager import ToolManager
 

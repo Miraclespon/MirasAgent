@@ -1,6 +1,6 @@
 from pydantic import BaseModel, Field
 from .base import BaseTool, ToolResult
-from config import _SUB_TOOL_NAMES
+from .config import _SUB_TOOL_NAMES
 
 
 class SubagentArgs(BaseModel):

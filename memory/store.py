@@ -1,8 +1,10 @@
 import json
 import re
 import time
+from pathlib import Path
 
-from config import *
+from config import client, MODEL
+from memory.config import MEMORY_DIR, MEMORY_INDEX, MEMORY_TYPES, CONSOLIDATE_THRESHOLD
 
 
 def _read_text_safe(path: Path) -> str:

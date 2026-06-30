@@ -1,6 +1,7 @@
 import copy
 
-from config import client, MODEL, CONTEXT_LIMIT, MAX_REACTIVE_RETRIES
+from config import client, MODEL
+from memory.config import MAX_REACTIVE_RETRIES
 from tools import TOOLS, ToolManager
 from hooks import load_hooks, trigger_hooks
 from prompt import update_context, get_system_prompt
@@ -117,7 +118,7 @@ def agent_loop(messages: list, context: dict):
                 messages.append({"role": "user", "content": force})
                 continue
             # 多 Agent 场景：有活跃队友时不要退出，提醒 Lead 继续等待
-            from config import active_teammates
+            from multi_agent import active_teammates
             if any(active_teammates.values()):
                 reminder_content = ("You have active teammates. Wait for their protocol messages in inbox. Do NOT end "
                                     "the turn.")

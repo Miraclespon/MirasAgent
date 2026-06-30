@@ -6,8 +6,12 @@ from pathlib import Path
 
 from attr import dataclass, asdict
 
-from config import TASKS_DIR
+from config import WORKDIR
 from type.task_types import TaskStatus
+
+# ═══ task 模块配置 ═══
+TASKS_DIR = WORKDIR / ".tasks"
+TASKS_DIR.mkdir(exist_ok=True)
 
 """
 状态机: 两个动作，三个状态
@@ -143,7 +147,11 @@ def create_task(subject: str, description: str = "",
 # ------------------------------------------------------------
 #                       后台运行
 
-from config import background_tasks, background_results, background_lock
+# background task runtime state
+_bg_counter = 0
+background_tasks: dict[str, dict] = {}   # bg_id → {tool_use_id, command, status}
+background_results: dict[str, str] = {}   # bg_id → output
+background_lock = threading.Lock()
 
 
 def is_slow_operation(tool_name: str, tool_input: dict) -> bool:

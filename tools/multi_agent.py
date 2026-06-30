@@ -3,7 +3,7 @@
 import time
 from pydantic import BaseModel, Field
 from .base import BaseTool, ToolResult
-from config import _SUB_TOOL_NAMES
+from .config import _SUB_TOOL_NAMES
 from protocol import InboxMessage, InboxMetadata, PendingRequest, InboxMsgType, InboxMsgStatus
 from multi_agent import BUS, spawn_teammate_thread, new_request_id, list_teammates
 
