@@ -1,11 +1,9 @@
 
 
-def execute_tool(block, TOOL_HANDLERS) -> str:
-    """Execute a tool call block, return output."""
-    handler = TOOL_HANDLERS.get(block.name)
-    if handler:
-        return handler.invoke(block.input)
-    return f"Unknown tool: {block.name}"
+def execute_tool(block, tool_manager) -> "ToolResult":
+    """Execute a tool call block via ToolManager lifecycle. Returns ToolResult."""
+    result = tool_manager.execute_tool(block.name, **block.input)
+    return result
 
 
 def _escape_xml(text: str) -> str:

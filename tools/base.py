@@ -1,0 +1,76 @@
+"""Base classes for the tools system."""
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+from typing import Any
+
+from pydantic import BaseModel
+
+
+class ToolResult:
+    """Standardized tool execution result."""
+
+    def __init__(self, status: str, result: Any = "", ext_data: dict | None = None):
+        self.status = status
+        self.result = result
+        self.ext_data = ext_data or {}
+
+    def __repr__(self) -> str:
+        return f"ToolResult({self.status}, result={str(self.result)[:80]!r})"
+
+    @staticmethod
+    def success(result: Any, **ext_data) -> "ToolResult":
+        return ToolResult("success", result, ext_data)
+
+    @staticmethod
+    def fail(message: str, **ext_data) -> "ToolResult":
+        return ToolResult("error", message, ext_data)
+
+
+class BaseTool(ABC):
+    """Abstract base for all tools.
+
+    Subclasses must define: name, description, args_schema, execute().
+    Lifecycle: on_create -> before_execute -> execute -> after_execute -> close.
+    """
+
+    name: str = ""
+    description: str = ""
+    args_schema: type[BaseModel] | None = None
+
+    # ── Lifecycle hooks ──
+
+    def on_create(self) -> None:
+        """Called immediately after instantiation."""
+        pass
+
+    def before_execute(self, **kwargs) -> ToolResult | None:
+        """Called before execute(). Return ToolResult to short-circuit (skip execute)."""
+        return None
+
+    @abstractmethod
+    def execute(self, **kwargs) -> ToolResult:
+        """Core tool logic. Subclasses MUST implement."""
+        ...
+
+    def after_execute(self, result: ToolResult) -> None:
+        """Called after execute() returns. For logging, truncation, stats."""
+        pass
+
+    def close(self) -> None:
+        """Release resources. Called when agent loop exits."""
+        pass
+
+    # ── Schema ──
+
+    def get_json_schema(self) -> dict:
+        """Return Anthropic-compatible tool definition."""
+        raw = self.args_schema.model_json_schema() if self.args_schema else {}
+        # Strip Pydantic metadata fields
+        for key in ("title", "additionalProperties"):
+            raw.pop(key, None)
+        return {
+            "name": self.name,
+            "description": self.description,
+            "input_schema": raw,
+        }

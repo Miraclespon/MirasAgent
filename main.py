@@ -1,7 +1,7 @@
 import copy
 
 from config import client, MODEL, CONTEXT_LIMIT, MAX_REACTIVE_RETRIES
-from tools import TOOLS, TOOL_HANDLERS
+from tools import TOOLS, ToolManager
 from hooks import load_hooks, trigger_hooks
 from prompt import update_context, get_system_prompt
 from memory import extract_memories, consolidate_memories
@@ -143,6 +143,7 @@ def agent_loop(messages: list, context: dict):
 
         results = []
         compact_happened = False
+        mgr = ToolManager()
 
         # 处理 tool_use
         for block in response.content:
@@ -165,8 +166,7 @@ def agent_loop(messages: list, context: dict):
                                            f"Command: {block.input.get('command', '')}. "
                                            f"Result will be available when complete."})
             else:  # 同步工具调用
-                output = execute_tool(block, TOOL_HANDLERS)
-                # print(str(output)[:200])
+                result = execute_tool(block, mgr)
                 # 如果工具调用是 todo_write，则标记为 todo_list_flag
                 if block.name == "todo_write":
                     todo_list_flag = True
@@ -177,9 +177,16 @@ def agent_loop(messages: list, context: dict):
                     compact_happened = True
                     break
 
+                # Build content from ToolResult
+                if result.ext_data.get("truncated"):
+                    hint = f"[Output truncated: showing {result.ext_data['output_lines']}/{result.ext_data['total_lines']} lines]\n"
+                    content = hint + str(result.result)
+                else:
+                    content = str(result.result)
+
                 # hook：工具调用后（日志、大输出告警等）
-                trigger_hooks("PostToolUse", block, output)
-                results.append({"type": "tool_result", "tool_use_id": block.id, "content": output})
+                trigger_hooks("PostToolUse", block, content)
+                results.append({"type": "tool_result", "tool_use_id": block.id, "content": content})
 
         if compact_happened:
             continue  # 压缩后直接重试，跳过 tool_result 追加

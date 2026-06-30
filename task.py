@@ -171,12 +171,12 @@ def start_background_task(block) -> str:
     bg_id = f"bg_{_bg_counter:04d}"
 
     def worker():
-        from tools import TOOL_HANDLERS
-        from utils.utils import execute_tool
-        result = execute_tool(block, TOOL_HANDLERS)
+        from tools import ToolManager
+        mgr = ToolManager()
+        result = mgr.execute_tool(block.name, **block.input)
         with background_lock:
             background_tasks[bg_id]["status"] = TaskStatus.COMPLETED
-            background_results[bg_id] = result
+            background_results[bg_id] = str(result.result)
 
     with background_lock:
         background_tasks[bg_id] = {

@@ -31,7 +31,11 @@ def run_subagent(description: str, tools: list, handlers: dict) -> str:
         for block in response.content:
             if block.type == "tool_use":
                 handler = handlers.get(block.name)
-                output = handler.invoke(block.input) if handler else f"Unknown: {block.name}"
+                if handler:
+                    result = handler.execute(**block.input)
+                    output = str(result.result)
+                else:
+                    output = f"Unknown: {block.name}"
                 print(f"  \033[90m[sub] {block.name}: {str(output)[:100]}\033[0m")
                 results.append({"type": "tool_result", "tool_use_id": block.id, "content": output})
         messages.append({"role": "user", "content": results})
