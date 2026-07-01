@@ -6,36 +6,27 @@ from __future__ import annotations
 
 from typing import Dict, List, Optional
 
-import chromadb
-from chromadb.config import Settings
-
 from common.log import logger
 from skills.skill_encoder import SkillEncoder
 from skills.skill_format import format_skill_struct
+from vector_store.base import VectorCollection
 
 
 class SkillIndexer:
-    """管理技能向量的 Chroma 持久化索引。"""
+    """管理技能向量的持久化索引。"""
 
     COLLECTION_NAME = "skills"
 
     def __init__(self, encoder: SkillEncoder,
-                 persist_dir: str = ".skills_index"):
+                 collection: VectorCollection):
         self.encoder = encoder
-        self.client = chromadb.PersistentClient(
-            path=persist_dir,
-            settings=Settings(anonymized_telemetry=False),
-        )
-        self.collection = self.client.get_or_create_collection(
-            name=self.COLLECTION_NAME,
-            metadata={"hnsw:space": "cosine"},
-        )
+        self.collection = collection
 
     def build_index(self, skill_map: Dict[str, object]) -> None:
         """全量构建索引。先清空现有数据，再逐个写入。"""
         existing = self.collection.get()
-        if existing["ids"]:
-            self.collection.delete(ids=existing["ids"])
+        if existing.ids:
+            self.collection.delete(ids=existing.ids)
 
         ids = []
         embeddings = []
@@ -70,7 +61,7 @@ class SkillIndexer:
         """增量同步：对比文件系统与 Chroma，处理新增和删除。"""
         fs_ids = set(skill_map.keys())
         existing = self.collection.get()
-        db_ids = set(existing["ids"]) if existing["ids"] else set()
+        db_ids = set(existing.ids) if existing.ids else set()
 
         to_add = fs_ids - db_ids
         to_deactivate = db_ids - fs_ids
@@ -82,11 +73,11 @@ class SkillIndexer:
         for skill_id in to_deactivate:
             self.deactivate_skill(skill_id)
 
-        total = len(existing["ids"]) if existing["ids"] else 0
+        total = len(existing.ids) if existing.ids else 0
         inactive = (
-            sum(1 for m in (existing["metadatas"] or [])
+            sum(1 for m in (existing.metadatas or [])
                 if not m.get("active", True))
-            if existing["metadatas"] else 0
+            if existing.metadatas else 0
         )
         if total > 0 and inactive / total > 0.2:
             logger.info(
@@ -136,9 +127,9 @@ class SkillIndexer:
     def get_ids(self) -> List[str]:
         """获取索引中所有技能 ID。"""
         result = self.collection.get()
-        return result["ids"] if result["ids"] else []
+        return result.ids if result.ids else []
 
     def count_active(self) -> int:
         """获取活跃技能数量。"""
         result = self.collection.get(where={"active": True})
-        return len(result["ids"]) if result["ids"] else 0
+        return len(result.ids) if result.ids else 0

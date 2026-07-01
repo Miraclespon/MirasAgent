@@ -8,15 +8,15 @@ from typing import Dict, List, Any
 
 from skills.skill_encoder import SkillEncoder
 from skills.skill_format import format_query
-from skills.skill_indexer import SkillIndexer
+from vector_store.base import VectorCollection
 
 
 class SkillRetriever:
-    """Embedding 检索器，从 Chroma 索引中召回候选技能。"""
+    """Embedding 检索器，从向量索引中召回候选技能。"""
 
-    def __init__(self, encoder: SkillEncoder, indexer: SkillIndexer):
+    def __init__(self, encoder: SkillEncoder, collection: VectorCollection):
         self.encoder = encoder
-        self.collection = indexer.collection
+        self.collection = collection
 
     def retrieve(self, query: str, top_k: int = 50) -> List[Dict[str, Any]]:
         """
@@ -29,15 +29,15 @@ class SkillRetriever:
         q_emb = self.encoder.encode_single(formatted)
 
         results = self.collection.query(
-            query_embeddings=[q_emb],
+            query_embedding=q_emb,
             n_results=top_k,
             where={"active": True},
         )
 
         candidates = []
-        ids = results.get("ids", [[]])[0] or []
-        distances = results.get("distances", [[]])[0] or []
-        metadatas = results.get("metadatas", [[]])[0] or []
+        ids = results.ids or []
+        distances = results.distances or []
+        metadatas = results.metadatas or []
 
         for i, skill_id in enumerate(ids):
             meta = metadatas[i] if i < len(metadatas) else {}
