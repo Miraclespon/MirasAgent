@@ -8,8 +8,8 @@ import sys
 import io
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 
-from memory.compressor import ContextCompressor
-from memory.trimmer import _count_tool_results, collect_tool_results
+from memory.pipeline import ContextCompressor
+from memory.budget_strip import _count_tool_results, collect_tool_results
 
 
 def build_conversation():
@@ -504,7 +504,7 @@ def main():
     print("=" * 75)
     print(f"  L1 + L2 之后 (tool_result_budget + compress_turn_to_text_only)")
     print("=" * 75)
-    from memory.trimmer import compress_turn_to_text_only
+    from memory.budget_strip import compress_turn_to_text_only
     after_l2 = compress_turn_to_text_only([dict(m) for m in msgs])
     for i, m in enumerate(after_l2):
         print(describe(m, i))

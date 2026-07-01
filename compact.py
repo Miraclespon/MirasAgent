@@ -12,7 +12,7 @@ from memory import (
     summarize,
     build_compact_instruction,
 )
-from memory.trimmer import (
+from memory.budget_strip import (
     _block_type,
     _message_has_tool_use,
     _is_tool_result_message,
@@ -20,7 +20,7 @@ from memory.trimmer import (
     persist_large_output,
     compress_turn_to_text_only,
 )
-from memory.compressor import ContextCompressor
+from memory.pipeline import ContextCompressor
 
 
 def compact_history(messages):
