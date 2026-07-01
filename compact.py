@@ -12,7 +12,7 @@ from memory import (
     summarize,
     build_compact_instruction,
 )
-from memory.budget_strip import (
+from memory.micro_compact import (
     _block_type,
     _message_has_tool_use,
     _is_tool_result_message,

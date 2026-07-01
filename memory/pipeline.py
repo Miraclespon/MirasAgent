@@ -14,12 +14,12 @@ from memory.config import (
     MIN_TRIM_TURNS, MIN_KEEP_TURNS, TRIM_TEXT_LIMIT,
     REACTIVE_KEEP_TURNS,
 )
-from memory.budget_strip import (
+from memory.micro_compact import (
     tool_result_budget, compress_turn_to_text_only,
     write_transcript, _count_tool_results, _message_has_tool_use,
     _is_tool_result_message, estimate_size,
 )
-from memory.summary import summarize, fallback_summary
+from memory.summary_compact import summarize, fallback_summary
 
 
 class ContextCompressor:
