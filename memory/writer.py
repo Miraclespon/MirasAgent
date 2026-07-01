@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import threading
 import time
-from dataclasses import dataclass, field
+from collections.abc import Callable
 from datetime import datetime
 
 from vector_store.base import VectorCollection, Metadata
@@ -14,28 +14,9 @@ from model.embedders import BaseEmbedder
 from memory.store import (
     write_memory_file, update_memory_index,
 )
-from memory.config import MemoryConfig, MemoryType
+from memory.config import MemoryConfig
 from memory.lock import RWLock
-
-
-@dataclass
-class ExtractedItem:
-    """LLM 提取的单条记忆原始数据。"""
-    type: MemoryType     # 枚举，非原始字符串
-    name: str            # slug
-    description: str
-    body: str
-    why: str = ""        # 代码丢弃，不存盘
-
-
-@dataclass
-class WriteResult:
-    """一次写入操作的结果摘要。"""
-    written: int = 0
-    skipped_duplicate: int = 0
-    skipped_sentinel: int = 0
-    ids: list[str] = field(default_factory=list)
-    file_paths: list[str] = field(default_factory=list)
+from type.memory_types import MemoryType, ExtractedItem, WriteResult
 
 
 class MemoryWriter:
@@ -64,6 +45,11 @@ class MemoryWriter:
         self._id_lock = threading.Lock()
         self._cache_lock = threading.Lock()
         self._md5_cache: dict[str, set[str]] = {}
+        self._llm_call: Callable[[str], str] | None = None
+
+    def set_llm(self, llm_callable: Callable[[str], str]) -> None:
+        """注入 LLM 调用函数。llm_callable(prompt: str) -> str"""
+        self._llm_call = llm_callable
 
     def _next_id(self) -> str:
         with self._id_lock:
@@ -163,3 +149,56 @@ class MemoryWriter:
             result.file_paths.append(file_path)
 
         return result
+
+    def extract_and_write(
+        self, messages: list[dict],
+        existing_memories: str = "",
+    ) -> WriteResult:
+        """完整的 提取→写入 管道。
+
+        对即将丢弃的消息调 LLM 做按事件提取，解析 JSON 后走 write() 管道写入。
+        提取失败不影响主流程，返回空 WriteResult。
+        """
+        import json as _json
+
+        from prompt.memory_prompts import (
+            EXTRACTION_SYSTEM_PROMPT, EXTRACTION_USER_TEMPLATE,
+        )
+
+        if not self._llm_call:
+            return WriteResult()
+
+        try:
+            dialogue = _json.dumps(messages, ensure_ascii=False, indent=2)
+            prompt = EXTRACTION_USER_TEMPLATE.format(
+                existing_memories=existing_memories,
+                messages=dialogue,
+            )
+            full = EXTRACTION_SYSTEM_PROMPT + "\n\n" + prompt
+            raw = self._llm_call(full).strip()
+
+            if raw.startswith("```"):
+                raw = raw.split("\n", 1)[1]
+                if raw.endswith("```"):
+                    raw = raw[:-3]
+            raw = raw.strip()
+
+            items = _json.loads(raw)
+        except Exception:
+            return WriteResult()
+
+        extracted = []
+        for item in items:
+            try:
+                mt = MemoryType(item["type"])
+            except (KeyError, ValueError):
+                continue
+            extracted.append(ExtractedItem(
+                type=mt,
+                name=item.get("name", "unknown"),
+                description=item.get("description", ""),
+                body=item.get("body", item.get("description", "")),
+                why=item.get("why", ""),
+            ))
+
+        return self.write(extracted) if extracted else WriteResult()

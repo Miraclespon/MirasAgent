@@ -2,24 +2,19 @@
 
 from pathlib import Path
 from config import WORKDIR
-from enum import Enum
 from dataclasses import dataclass
 
+from type.memory_types import MemoryType
 
-class MemoryType(Enum):
-    USER = "user"
-    FEEDBACK = "feedback"
-    PROJECT = "project"
-    REFERENCE = "reference"
-
-    def __str__(self) -> str:
-        return self.value
+# ---- 路径常量 ----
+MEMORY_DIR = WORKDIR / ".memory"
+MEMORY_INDEX = MEMORY_DIR / "MEMORY.md"
 
 
 @dataclass
 class MemoryConfig:
     # 路径
-    memory_dir: str = str(MEMORY_DIR) if 'MEMORY_DIR' in dir() else "~/.memory"
+    memory_dir: str = str(MEMORY_DIR)
 
     # 写入
     per_category_md5_cache_size: int = 500

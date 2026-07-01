@@ -3,29 +3,10 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
 from datetime import datetime
 
+from type.memory_types import MemoryCandidate
 from memory.config import MemoryConfig
-
-
-@dataclass
-class MemoryCandidate:
-    """检索候选条目，携带向量检索结果 + 文件元数据。"""
-    id: str                         # 向量库 id
-    file_path: str                  # .md 文件相对路径，如 "user/user_1.md"
-    body: str                       # 记忆正文内容
-    type: str                       # user / feedback / project / reference
-    name: str                       # frontmatter name
-    description: str                # frontmatter description
-    time: str                       # frontmatter time，如 "2026年7月1号"
-    timestamp: float                # frontmatter timestamp (epoch)
-    is_evergreen: bool = False      # 是否蒸馏常青条目
-    cosine_similarity: float = 0.0  # 向量余弦相似度
-    relevance_score: float = 0.0
-    recency_score: float = 0.0
-    importance_score: float = 1.0
-    final_score: float = 0.0
 
 
 class MemoryScorer:

@@ -1,16 +1,10 @@
-"""Memory section."""
-
-from memory import read_memory_index
+"""Memory section — uses vector retriever if available."""
 
 
-def build(builder, query=None, **_kw) -> str:
-    memories = read_memory_index()
-    if not memories:
+def build(builder, query=None, messages=None, **_kw) -> str:
+    retriever = builder.get_provider("memory_retriever")
+    if not retriever or not messages:
         return ""
 
-    return (
-        f"## Memory\n\n"
-        f"Relevant long-term memories:\n\n"
-        f"{memories}\n\n"
-        f"Use memories naturally, as if you already knew them."
-    )
+    injection = retriever.retrieve_for_system_prompt(messages)
+    return injection or ""

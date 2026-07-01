@@ -6,7 +6,7 @@ from pathlib import Path
 
 import yaml
 
-from memory.config import MEMORY_DIR, MEMORY_INDEX, MEMORY_TYPES
+from memory.config import MEMORY_DIR, MEMORY_INDEX, MEMORY_TYPES, MemoryType
 
 
 def _read_text_safe(path: Path) -> str:
@@ -19,13 +19,15 @@ def _read_text_safe(path: Path) -> str:
     return path.read_text(encoding="latin-1")  # 兜底，绝不会失败
 
 
-def write_memory_file(type, name_slug, description, body,
-                      time_str=None, timestamp=None) -> str:
+def write_memory_file(type: str | MemoryType, name_slug: str, description: str, body: str,
+                      time_str: str | None = None,
+                      timestamp: float | None = None) -> str:
     """Write a memory file under .memory/{type}/{name_slug}.md.
 
     Auto-generates time_str (Chinese date format) and timestamp (epoch)
     if not provided.  Returns a relative path from MEMORY_DIR.
     """
+    type = str(type)
     if time_str is None:
         now = datetime.now()
         time_str = f"{now.year}年{now.month}月{now.day}号"
@@ -52,7 +54,7 @@ def write_memory_file(type, name_slug, description, body,
     return str(filepath.relative_to(MEMORY_DIR))
 
 
-def read_memory_index() -> dict:
+def read_memory_index() -> dict[str, list[str]]:
     """Parse MEMORY.md and return {type: [entry_lines]}.
 
     Each entry is a raw line string such as
@@ -85,7 +87,7 @@ def read_memory_file(path: str) -> str | None:
     return _read_text_safe(p)
 
 
-def read_memory_frontmatter(path: str) -> dict:
+def read_memory_frontmatter(path: str) -> dict[str, str | float]:
     """Parse YAML frontmatter between ``---`` markers.
 
     Returns an empty dict when the file does not exist or has no
@@ -110,12 +112,13 @@ def read_memory_frontmatter(path: str) -> dict:
         return {}
 
 
-def list_memory_files(type=None) -> list[Path]:
+def list_memory_files(type: str | MemoryType | None = None) -> list[Path]:
     """List memory file paths, optionally filtered by *type*.
 
     When *type* is None all standard-type directories are searched.
     """
     if type is not None:
+        type = str(type)
         d = MEMORY_DIR / type
         return sorted(d.glob("*.md")) if d.exists() else []
 
@@ -146,7 +149,7 @@ def delete_memory_file(path: str):
     _rebuild_index()
 
 
-def update_memory_index(type, entry):
+def update_memory_index(type: str | MemoryType, entry: dict[str, str]) -> None:
     """Append an entry line under the ``## {type}`` section in MEMORY.md.
 
     *entry* is a line fragment such as ``[name](relative/path.md) -- desc``.
@@ -157,7 +160,7 @@ def update_memory_index(type, entry):
 
 # ── helpers ─────────────────────────────────────────────────────────────
 
-def _rebuild_index():
+def _rebuild_index() -> None:
     """Scan all memory files on disk and rewrite MEMORY.md."""
     sections = {t: [] for t in MEMORY_TYPES}
 
@@ -185,7 +188,7 @@ def _rebuild_index():
     MEMORY_INDEX.write_text("\n".join(lines), encoding="utf-8")
 
 
-def _parse_frontmatter_no_yaml(text: str) -> tuple[dict, str]:
+def _parse_frontmatter_no_yaml(text: str) -> tuple[dict[str, str], str]:
     """Minimal key-value frontmatter parser (no yaml dependency).
 
     Returns (meta_dict, body).

@@ -2,21 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from datetime import datetime
 
 from vector_store.base import VectorCollection
 from memory.store import delete_memory_file
 from memory.config import MemoryConfig
 from memory.lock import RWLock
-
-
-@dataclass
-class EvictResult:
-    """淘汰结果摘要。"""
-    evicted_capacity: int = 0
-    evicted_expired: int = 0
-    details: list[str] = field(default_factory=list)
+from type.memory_types import EvictResult
 
 
 class MemoryLifecycle:

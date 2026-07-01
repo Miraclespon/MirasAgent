@@ -55,6 +55,10 @@ class PromptBuilder:
         """Inject other data sources: tools, memory, knowledge, etc."""
         self._providers[name] = provider
 
+    def get_provider(self, name: str) -> Any:
+        """Retrieve a previously injected provider. Returns None if not set."""
+        return self._providers.get(name)
+
     # ── Build ──
 
     def build(self, query: Optional[str] = None, **kwargs) -> str:

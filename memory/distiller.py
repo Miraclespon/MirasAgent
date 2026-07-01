@@ -11,22 +11,15 @@ from __future__ import annotations
 
 import re
 import threading
-from dataclasses import dataclass
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
 from memory.config import MemoryConfig
 from memory.lock import RWLock
 from memory.store import list_memory_files, read_memory_file
-from memory.prompts import DISTILLATION_SYSTEM_PROMPT, DISTILLATION_USER_TEMPLATE
-
-
-@dataclass
-class DistillResult:
-    """蒸馏结果。"""
-    core_content: str = ""
-    dream_content: str = ""
-    success: bool = False
+from prompt.memory_prompts import DISTILLATION_SYSTEM_PROMPT, DISTILLATION_USER_TEMPLATE
+from type.memory_types import DistillResult
 
 
 class MemoryDistiller:
@@ -35,11 +28,16 @@ class MemoryDistiller:
     def __init__(self, rwlock: RWLock, config: MemoryConfig | None = None):
         self.rwlock = rwlock
         self.config = config or MemoryConfig()
-        self._llm_call = None
+        self._llm_call: Callable[[str], str] | None = None
+        self._distill_running: bool = False
 
-    def set_llm(self, llm_callable):
-        """注入 LLM 调用函数。llm_callable(prompt: str) -> str"""
+    def set_llm(self, llm_callable: Callable[[str], str]) -> None:
+        """注入 LLM 调用函数。"""
         self._llm_call = llm_callable
+
+    @property
+    def is_distilling(self) -> bool:
+        return self._distill_running
 
     def should_distill(self) -> bool:
         """任一类文件数 >= threshold 时返回 True。"""
@@ -108,7 +106,17 @@ class MemoryDistiller:
         )
 
     def distill_async(self) -> threading.Thread:
-        """异步蒸馏，不阻塞调用方。"""
-        t = threading.Thread(target=self.distill, daemon=True)
+        """异步蒸馏，不阻塞调用方。运行中重复调用会被跳过。"""
+        if self._distill_running:
+            return None
+
+        def _run():
+            try:
+                self.distill()
+            finally:
+                self._distill_running = False
+
+        self._distill_running = True
+        t = threading.Thread(target=_run, daemon=True)
         t.start()
         return t

@@ -162,6 +162,59 @@ class SkillRouter:
         self.indexer.build_index(self._skill_map)
         logger.info("[SkillRouter] 索引已全量重建")
 
+
+_skill_router_initialized = False
+
+
+def init_skill_router():
+    """创建 SkillRouter，启动向量索引，注入到 PromptBuilder 的 skill 匹配链。"""
+    global _skill_router_initialized
+    if _skill_router_initialized:
+        return
+
+    from config import (
+        BUILTIN_SKILLS_DIR, SKILLS_INDEX_DIR, EMBED_MODEL_PATH,
+        RERANK_MODEL_PATH, EMBED_BACKEND, RERANK_BACKEND,
+    )
+    from prompt.prompt import get_builder
+
+    if EMBED_BACKEND == "remote":
+        from config import EMBED_API_URL, EMBED_API_KEY, EMBED_MODEL_NAME, EMBED_API_FORMAT
+        from model.embedders import RemoteEmbedder
+        embedder = RemoteEmbedder(EMBED_API_URL, EMBED_API_KEY, EMBED_MODEL_NAME, api_format=EMBED_API_FORMAT)
+    else:
+        from skills.skill_encoder import LocalEmbedder
+        embedder = LocalEmbedder(str(EMBED_MODEL_PATH))
+
+    if RERANK_BACKEND == "remote":
+        from config import RERANK_API_URL, RERANK_API_KEY, RERANK_MODEL_NAME
+        from model.rerankers import RemoteReranker
+        reranker = RemoteReranker(RERANK_API_URL, RERANK_API_KEY, RERANK_MODEL_NAME)
+    elif RERANK_BACKEND == "llm":
+        from config import client, MODEL
+        def llm_call(prompt):
+            resp = client.messages.create(model=MODEL, max_tokens=1024,
+                                          messages=[{"role": "user", "content": prompt}])
+            for block in resp.content:
+                if block.type == "text":
+                    return block.text
+            return ""
+        from model.rerankers import LLMReranker
+        reranker = LLMReranker(llm_call)
+    else:
+        from skills.skill_reranker import LocalReranker
+        reranker = LocalReranker(str(RERANK_MODEL_PATH))
+
+    router = SkillRouter(
+        embedder=embedder, reranker=reranker,
+        builtin_dir=str(BUILTIN_SKILLS_DIR), index_dir=str(SKILLS_INDEX_DIR),
+    )
+    router.startup()
+    builder = get_builder()
+    builder.set_skill_provider(router.route)
+    builder.set_skill_map(router._skill_map)
+    _skill_router_initialized = True
+
     @staticmethod
     def _default_llm(prompt: str) -> str:
         logger.warning(

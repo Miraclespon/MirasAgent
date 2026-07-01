@@ -1,9 +1,11 @@
 """Tooling section — reads name + description from tool objects."""
 
-from tools import TOOLS
-
 
 def build(builder, query=None, **_kw) -> str:
+    try:
+        from tools import TOOLS
+    except ImportError:
+        TOOLS = []
     tools = builder._providers.get("tools", TOOLS)
     if not tools:
         return ""
