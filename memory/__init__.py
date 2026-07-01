@@ -1,6 +1,14 @@
 """Memory package — context compression + long-term memory storage."""
 
-from .store import read_memory_index, extract_memories, consolidate_memories
+from .store import (
+    write_memory_file,
+    read_memory_index,
+    read_memory_file,
+    read_memory_frontmatter,
+    list_memory_files,
+    delete_memory_file,
+    update_memory_index,
+)
 from .pipeline import ContextCompressor
 from .micro_compact import tool_result_budget, write_transcript, estimate_size
 from .summary_compact import summarize, build_compact_instruction
@@ -12,7 +20,11 @@ __all__ = [
     "estimate_size",
     "summarize",
     "build_compact_instruction",
+    "write_memory_file",
     "read_memory_index",
-    "extract_memories",
-    "consolidate_memories",
+    "read_memory_file",
+    "read_memory_frontmatter",
+    "list_memory_files",
+    "delete_memory_file",
+    "update_memory_index",
 ]

@@ -1,11 +1,8 @@
-import copy
-
 from config import client, MODEL
 from memory.config import MAX_REACTIVE_RETRIES
 from tools import TOOLS, ToolManager
 from hooks import hooks_registry, load_defaults, Event
 from prompt import update_context, get_system_prompt
-from memory import extract_memories, consolidate_memories
 from compact import tool_result_budget, estimate_size
 from memory import ContextCompressor
 from task import should_run_background, start_background_task, collect_background_results
@@ -23,47 +20,49 @@ from skills.skill_reranker import LocalReranker
 from skills.skill_router import SkillRouter
 
 
+_skill_router_initialized = False
+
+
+def _init_skill_router():
+    """创建 SkillRouter，启动向量索引，注入到 PromptBuilder 的 skill 匹配链。"""
+    global _skill_router_initialized
+    if _skill_router_initialized:
+        return
+    if EMBED_BACKEND == "remote":
+        from config import EMBED_API_URL, EMBED_API_KEY, EMBED_MODEL_NAME, EMBED_API_FORMAT
+        embedder = RemoteEmbedder(EMBED_API_URL, EMBED_API_KEY, EMBED_MODEL_NAME, api_format=EMBED_API_FORMAT)
+    else:
+        embedder = LocalEmbedder(str(EMBED_MODEL_PATH))
+    if RERANK_BACKEND == "remote":
+        from config import RERANK_API_URL, RERANK_API_KEY, RERANK_MODEL_NAME
+        reranker = RemoteReranker(RERANK_API_URL, RERANK_API_KEY, RERANK_MODEL_NAME)
+    elif RERANK_BACKEND == "llm":
+        from config import client, MODEL
+        def llm_call(prompt):
+            resp = client.messages.create(model=MODEL, max_tokens=1024,
+                                          messages=[{"role": "user", "content": prompt}])
+            return resp.content[0].text
+        from model.rerankers import LLMReranker
+        reranker = LLMReranker(llm_call)
+    else:
+        reranker = LocalReranker(str(RERANK_MODEL_PATH))
+    router = SkillRouter(
+        embedder=embedder, reranker=reranker,
+        builtin_dir=str(BUILTIN_SKILLS_DIR), index_dir=str(SKILLS_INDEX_DIR),
+    )
+    router.startup()
+    builder = get_builder()
+    builder.set_skill_provider(router.route)
+    builder.set_skill_map(router._skill_map)
+    _skill_router_initialized = True
+
+
 def agent_loop(messages: list, context: dict):
     reactive_retries = 0
     rounds_since_todo = 0
     todo_list_flag = False
-    # 从运行时上下文组装 system prompt（含 skills、memory 索引等）
 
-    # Initialize SkillRouter and inject into PromptBuilder (once)
-    _skill_router_initialized = False
-    if not _skill_router_initialized:
-        if EMBED_BACKEND == "remote":
-            from config import EMBED_API_URL, EMBED_API_KEY, EMBED_MODEL_NAME, EMBED_API_FORMAT
-            embedder = RemoteEmbedder(EMBED_API_URL, EMBED_API_KEY, EMBED_MODEL_NAME, api_format=EMBED_API_FORMAT)
-        else:
-            embedder = LocalEmbedder(str(EMBED_MODEL_PATH))
-
-        if RERANK_BACKEND == "remote":
-            from config import RERANK_API_URL, RERANK_API_KEY, RERANK_MODEL_NAME
-            reranker = RemoteReranker(RERANK_API_URL, RERANK_API_KEY, RERANK_MODEL_NAME)
-        elif RERANK_BACKEND == "llm":
-            from config import client, MODEL
-            def llm_call(prompt):
-                resp = client.messages.create(model=MODEL, max_tokens=1024,
-                                              messages=[{"role": "user", "content": prompt}])
-                return resp.content[0].text
-            from model.rerankers import LLMReranker
-            reranker = LLMReranker(llm_call)
-        else:
-            reranker = LocalReranker(str(RERANK_MODEL_PATH))
-
-        router = SkillRouter(
-            embedder=embedder, reranker=reranker,
-            builtin_dir=str(BUILTIN_SKILLS_DIR), index_dir=str(SKILLS_INDEX_DIR),
-        )
-        router.startup()
-
-        builder = get_builder()
-        builder.set_skill_provider(router.route)
-        builder.set_skill_map(router._skill_map)
-
-        _skill_router_initialized = True
-
+    _init_skill_router()
     compressor = ContextCompressor()
 
     while True:
@@ -72,10 +71,7 @@ def agent_loop(messages: list, context: dict):
         if inbox_lines:
             messages.append({"role": "user",
                              "content": create_xml("Inbox", lines=inbox_lines)})
-        # 压缩前先深拷贝一份，用于 turn 结束后提取记忆
-        pre_compress = copy.deepcopy(messages)
-
-        # 上下文管理：L1-L3 统一入口
+        # [context compact] 上下文管理：L1-L3 统一入口
         messages[:] = compressor.compress(messages)
 
         # 处理长任务时，提醒 LLM 更新 todo 状态
@@ -102,7 +98,7 @@ def agent_loop(messages: list, context: dict):
         except Exception as e:
             # [hooks observe] ON_LLM_ERROR 调用
             hooks_registry.observe(Event.ON_LLM_ERROR, error=e)
-            # 上下文增长速度快于压缩触发速度时，采用应急压缩后重试
+            # [context compact] 上下文增长速度快于压缩触发速度时，采用应急压缩后重试
             if ("prompt_too_long" in str(e).lower() or "too many tokens" in str(
                     e).lower()) and reactive_retries < MAX_REACTIVE_RETRIES:
                 print("[reactive compact]")
@@ -133,9 +129,6 @@ def agent_loop(messages: list, context: dict):
                                  "content": create_xml("Reminder", reminder_content)})
                 continue
 
-            # 从本轮对话中提取新记忆 + 合并整理
-            extract_memories(pre_compress)
-            consolidate_memories()
             return
 
         # 如果之前触发了 todo_write，则增加计数
@@ -150,7 +143,6 @@ def agent_loop(messages: list, context: dict):
         for block in response.content:
             if block.type != "tool_use":
                 continue
-
 
             # [hooks intercept] PRE_TOOL_USE 调用
             blocked = hooks_registry.intercept(Event.PRE_TOOL_USE, block=block)
@@ -168,12 +160,13 @@ def agent_loop(messages: list, context: dict):
                                            f"Command: {block.input.get('command', '')}. "
                                            f"Result will be available when complete."})
             else:  # 同步工具调用
-                # [hooks intercept] ON_TOOL_START 调用
+                # [hooks observe] ON_TOOL_START 调用
                 hooks_registry.observe(Event.ON_TOOL_START, block=block)
                 try:
+                    # [tools] tool 调用
                     result = execute_tool(block, mgr)
                 except Exception as e:
-                    # [hooks intercept] ON_TOOL_ERROR 调用
+                    # [hooks observe] ON_TOOL_ERROR 调用
                     hooks_registry.observe(Event.ON_TOOL_ERROR, block=block, error=e)
                     raise
                 # 如果工具调用是 todo_write，则标记为 todo_list_flag
@@ -194,7 +187,7 @@ def agent_loop(messages: list, context: dict):
                 else:
                     content = str(result.result)
 
-                # [hooks intercept] ON_TOOL_END 调用
+                # [hooks observe] ON_TOOL_END 调用
                 hooks_registry.observe(Event.ON_TOOL_END, block=block, result=result)
                 results.append({"type": "tool_result", "tool_use_id": block.id, "content": content})
 
