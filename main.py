@@ -3,8 +3,12 @@ from memory.config import MAX_REACTIVE_RETRIES
 from tools import TOOLS, ToolManager
 from hooks import hooks_registry, load_defaults, Event
 from prompt import update_context, get_system_prompt
-from compact import tool_result_budget, estimate_size
-from memory import ContextCompressor
+from compact import ContextCompressor, tool_result_budget, estimate_size
+from memory import (
+    MemoryWriter, MemoryRetriever, MemoryLifecycle, MemoryDistiller,
+    MemoryConfig, MemoryScorer, MemoryType, RWLock,
+)
+from vector_store.chroma_store import ChromaVectorStore
 from task import should_run_background, start_background_task, collect_background_results
 from multi_agent import lead_handle_inbox
 
@@ -57,12 +61,66 @@ def _init_skill_router():
     _skill_router_initialized = True
 
 
+_memory_system_initialized = False
+memory_writer = None
+memory_retriever = None
+memory_lifecycle = None
+memory_distiller = None
+
+
+def _init_memory_system():
+    global _memory_system_initialized, memory_writer, memory_retriever
+    global memory_lifecycle, memory_distiller
+    if _memory_system_initialized:
+        return
+
+    config = MemoryConfig()
+    from config import MEMORY_DIR
+    import os
+    memory_path = os.path.expanduser(config.memory_dir) if config.memory_dir.startswith("~") else config.memory_dir
+    vector_store = ChromaVectorStore(persist_dir=os.path.join(memory_path, ".chroma"))
+
+    collections = {}
+    for mem_type in ["user", "feedback", "project", "reference"]:
+        collections[mem_type] = vector_store.get_or_create_collection(
+            f"memory_{mem_type}",
+        )
+
+    # Reuse embedder settings from config
+    from model.embedders import RemoteEmbedder
+    from config import EMBED_API_URL, EMBED_API_KEY, EMBED_MODEL_NAME, EMBED_API_FORMAT
+    memory_embedder = RemoteEmbedder(
+        EMBED_API_URL, EMBED_API_KEY, EMBED_MODEL_NAME,
+        api_format=EMBED_API_FORMAT,
+    )
+
+    rwlock = RWLock()
+    scorer = MemoryScorer(config)
+    memory_writer = MemoryWriter(collections, memory_embedder, rwlock, config)
+    memory_retriever = MemoryRetriever(collections, memory_embedder, rwlock, scorer, config)
+    memory_distiller = MemoryDistiller(rwlock, config)
+    memory_distiller.set_llm(lambda p: _call_llm(p))
+    memory_lifecycle = MemoryLifecycle(collections, rwlock, config)
+
+    _memory_system_initialized = True
+
+
+def _call_llm(prompt: str) -> str:
+    from config import client, MODEL
+    resp = client.messages.create(
+        model=MODEL, max_tokens=4096,
+        messages=[{"role": "user", "content": prompt}],
+    )
+    return resp.content[0].text
+
+
 def agent_loop(messages: list, context: dict):
     reactive_retries = 0
     rounds_since_todo = 0
     todo_list_flag = False
 
     _init_skill_router()
+    _init_memory_system()
     compressor = ContextCompressor()
 
     while True:

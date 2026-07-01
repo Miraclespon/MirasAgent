@@ -18,6 +18,7 @@ from skills.skill_reranker import SkillReranker, LocalReranker
 from skills.param_mapper import ParameterMapper
 from model.embedders import BaseEmbedder, RemoteEmbedder
 from model.rerankers import BaseReranker, LLMReranker
+from vector_store.chroma_store import ChromaVectorStore
 
 
 class SkillRouter:
@@ -34,6 +35,7 @@ class SkillRouter:
     ):
         self.builtin_dir = builtin_dir
         self.custom_dir = custom_dir
+        self.index_dir = index_dir
 
         self.loader = SkillLoader()
 
@@ -48,11 +50,11 @@ class SkillRouter:
         # Encoder 门面
         self.encoder = SkillEncoder(self._embedder)
 
-        # 索引管理器
-        self.indexer = SkillIndexer(self.encoder, persist_dir=index_dir)
+        # 索引管理器（在 startup() 中初始化）
+        self.indexer = None
 
-        # 检索器
-        self.retriever = SkillRetriever(self.encoder, self.indexer)
+        # 检索器（在 startup() 中初始化）
+        self.retriever = None
 
         # Reranker 后端（可延迟）
         self._reranker = reranker
@@ -77,12 +79,17 @@ class SkillRouter:
         return SkillReranker(self._reranker)
 
     def startup(self) -> None:
-        """启动时初始化：加载技能 + 同步索引。"""
+        """启动时初始化：创建向量库 + 加载技能 + 同步索引。"""
         logger.info("[SkillRouter] 启动中...")
         logger.info(
             f"[SkillRouter] Embedding: {type(self._embedder).__name__}, "
             f"Reranker: {type(self._reranker).__name__ if self._reranker else 'lazy'}"
         )
+
+        vector_store = ChromaVectorStore(persist_dir=str(self.index_dir))
+        skills_col = vector_store.get_or_create_collection("skills")
+        self.indexer = SkillIndexer(encoder=self.encoder, collection=skills_col)
+        self.retriever = SkillRetriever(encoder=self.encoder, collection=skills_col)
 
         self._skill_map = self.loader.load_all_skills(
             builtin_dir=self.builtin_dir,
