@@ -4,7 +4,7 @@ from hooks.event import Event
 from hooks.registry import HookRegistry
 
 # Singleton
-registry = HookRegistry()
+hooks_registry = HookRegistry()
 
 
 def load_defaults():
@@ -13,10 +13,10 @@ def load_defaults():
     from hooks.observers.tool_logger import register as reg_tool
     from hooks.interceptors.permission_bridge import register as reg_perm
     from hooks.interceptors.stop_inject import register as reg_stop
-    reg_llm(registry)
-    reg_tool(registry)
-    reg_perm(registry)
-    reg_stop(registry)
+    reg_llm(hooks_registry)
+    reg_tool(hooks_registry)
+    reg_perm(hooks_registry)
+    reg_stop(hooks_registry)
 
 
-__all__ = ["Event", "HookRegistry", "registry", "load_defaults"]
+__all__ = ["Event", "HookRegistry", "hooks_registry", "load_defaults"]

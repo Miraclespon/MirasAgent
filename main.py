@@ -1,5 +1,5 @@
 from config import client, MODEL
-from memory.config import MAX_REACTIVE_RETRIES
+from compact.config import MAX_REACTIVE_RETRIES
 from tools import TOOLS, ToolManager
 from hooks import hooks_registry, load_defaults, Event
 from prompt import update_context, get_system_prompt

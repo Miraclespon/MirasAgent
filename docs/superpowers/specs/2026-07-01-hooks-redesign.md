@@ -1,142 +1,97 @@
-# Hooks 模块重构设计
+# Hooks 系统设计
 
 ## 动机
 
-当前 hooks 模块是单文件，观察型和拦截型混在一起，所有事件共用同一套触发机制（`trigger_hooks` 遇非 None 返回就中断）。需要：
+agent loop 的生命周期中有多个可观测节点（LLM 调用前/后、工具执行前/后、agent 停止等）。hooks 系统让这些节点可扩展——你可以在不修改 agent loop 的情况下插入行为。
 
-1. 将观察型和拦截型明确分离——观察型全触发不关心返回值，拦截型遇阻断直接停止
-2. 补齐生命周期事件，特别是 LLM 和工具的 start/end/error
-3. 采用 Event Enum 代替魔数字符串
-4. 将 `hooks.py` 单文件拆为 `hooks/` 包
+## 核心概念
 
-## 目录结构
+### 两种 Hook：观察 vs 拦截
+
+**观察型（observer）** — 旁路记录，不影响流程。
+
+注册到某个事件上的所有观察者回调都会被执行，返回值被忽略。即使某个观察者抛出异常，也不影响后面的回调或正常的 agent loop。用途：日志、统计、监控、审计。
+
+**拦截型（interceptor）** — 中间人检查，可以截停。
+
+注册到某个事件上的拦截者回调按优先级排序执行，任一拦截者返回非 None（字符串）即停止后续拦截者，该字符串就是阻断原因。用途：权限检查、高危命令拦截、需要用户确认的操作。
+
+一条原则：拦截型只做"放行还是阻断"的判断，不做日志输出——日志由观察型负责。两者分离的好处是，添加一个日志 hook 不会意外阻断流程，添加一个权限检查不用操心日志重复。
+
+### 事件生命周期
+
+典型的 agent loop 一轮产生的事件顺序：
 
 ```
-hooks/
-├── __init__.py       # 导出 registry 单例
-├── registry.py       # HookRegistry 类
-├── observers/        # 观察型回调
-│   ├── __init__.py
-│   ├── llm_logger.py      # on_llm_start / on_llm_end
-│   └── tool_logger.py     # on_tool_start / on_tool_end / on_tool_error
-└── interceptors/     # 拦截型回调
-    ├── __init__.py
-    ├── permission_bridge.py  # 桥接到独立 permission.py
-    └── stop_inject.py        # on_stop
+[用户输入]
+  → ON_USER_PROMPT（观察）
+  → ON_LLM_START（观察）
+  → [LLM API 调用]
+  → ON_LLM_END（观察） / ON_LLM_ERROR（观察）
+  → [解析 response，遍历 tool_use]
+      → PRE_TOOL_USE（拦截）
+      → [权限通过]
+          → ON_TOOL_START（观察）
+          → [工具执行]
+          → ON_TOOL_END（观察） / ON_TOOL_ERROR（观察）
+      → [权限不通过] → 跳过该工具，继续下一个
+  → [所有 tool 处理完毕]
+  → ON_STOP（拦截）
+  → [可以在此拦截并强制继续一轮]
 ```
 
-`permission.py` 保持独立模块，不纳入 hooks 包。
+### 事件定义
 
-## Event Enum
-
-```python
-from enum import Enum
-
-class Event(Enum):
-    # 观察型
-    ON_USER_PROMPT = "on_user_prompt"
-    ON_LLM_START   = "on_llm_start"
-    ON_LLM_END     = "on_llm_end"
-    ON_TOOL_START  = "on_tool_start"
-    ON_TOOL_END    = "on_tool_end"
-    ON_TOOL_ERROR  = "on_tool_error"
-
-    # 拦截型
-    PRE_TOOL_USE   = "pre_tool_use"
-    ON_STOP        = "on_stop"
-```
-
-## HookRegistry API
-
-```python
-class HookRegistry:
-    def add_observer(self, event: Event, callback: Callable, priority: int = 0):
-        """观察型：注册回调，触发时全部执行，不关心返回值。"""
-
-    def add_interceptor(self, event: Event, callback: Callable, priority: int = 0):
-        """拦截型：注册回调，按优先级正序执行，任一返回非 None 即阻断。"""
-
-    def observe(self, event: Event, **kwargs):
-        """触发所有观察者，忽略返回值。"""
-
-    def intercept(self, event: Event, **kwargs) -> str | None:
-        """触发所有拦截者，遇非 None 返回立即停止，返回该值。"""
-```
-
-- observers 和 interceptors 内部用不同的 dict 存储
-- priority 越小越先执行（如 log hook priority=0 先打印日志，permission hook priority=100 再做权限判断）
-
-## 事件参数
-
-| 事件 | 参数 | 触发位置 |
+| 事件 | 类型 | 触发时机 |
 |------|------|---------|
-| `ON_USER_PROMPT` | `query: str` | 用户输入到达 |
-| `ON_LLM_START` | `system: str, messages: list` | `client.messages.create()` 前 |
-| `ON_LLM_END` | `system: str, messages: list, response: Message` | API 返回后 |
-| `PRE_TOOL_USE` | `block: ToolUseBlock` | tool_use 处理前 |
-| `ON_TOOL_START` | `block: ToolUseBlock` | 工具开始执行 |
-| `ON_TOOL_END` | `block: ToolUseBlock, result: ToolResult` | 工具执行成功 |
-| `ON_TOOL_ERROR` | `block: ToolUseBlock, error: Exception` | 工具执行异常 |
-| `ON_STOP` | `messages: list` | `stop_reason != "tool_use"` |
+| `ON_USER_PROMPT` | 观察 | 用户输入到达 agent_loop |
+| `ON_LLM_START` | 观察 | 调用 LLM API 之前 |
+| `ON_LLM_END` | 观察 | LLM API 返回之后 |
+| `ON_LLM_ERROR` | 观察 | LLM API 抛出异常 |
+| `PRE_TOOL_USE` | 拦截 | 每个 tool_use 执行前 |
+| `ON_TOOL_START` | 观察 | 工具开始执行 |
+| `ON_TOOL_END` | 观察 | 工具执行成功 |
+| `ON_TOOL_ERROR` | 观察 | 工具执行异常 |
+| `ON_STOP` | 拦截 | agent 停止（stop_reason != tool_use） |
 
-## Agent loop 改动
+### 优先级
 
-```python
-# LLM 调用前后
-registry.observe(Event.ON_LLM_START, system=system, messages=messages)
-response = client.messages.create(...)
-registry.observe(Event.ON_LLM_END, system=system, messages=messages, response=response)
+每个 hook 在注册时可以指定 `priority`（整数，默认 0）。数值越小越先执行。
 
-# 每个 tool_use
-for block in response.content:
-    if block.type != "tool_use":
-        continue
-    reason = registry.intercept(Event.PRE_TOOL_USE, block=block)
-    if reason:
-        results.append({"type": "tool_result", "tool_use_id": block.id, "content": reason})
-        continue
-    registry.observe(Event.ON_TOOL_START, block=block)
-    try:
-        result = execute_tool(block, mgr)
-        registry.observe(Event.ON_TOOL_END, block=block, result=result)
-    except Exception as e:
-        registry.observe(Event.ON_TOOL_ERROR, block=block, error=e)
-        raise
+对于拦截型，优先级有意义——高优先级的拦截者先运行，先返回阻断的就终止链。对于观察型，优先级只决定回调的执行顺序，不影响结果。
 
-# Agent 停止
-if response.stop_reason != "tool_use":
-    force = registry.intercept(Event.ON_STOP, messages=messages)
-    if force:
-        messages.append({"role": "user", "content": force})
-        continue
-    return
+典型配置：
+
+```
+PRE_TOOL_USE:
+  priority=0   日志打印（观察，旁路记录工具名和参数）
+  priority=100 权限检查（拦截，可能阻断执行）
 ```
 
-## 迁移对照
+### 注册与调用
 
-| 现在的 hooks.py | 新的 hooks/ |
-|----------------|------------|
-| `trigger_hooks` | 拆为 `registry.observe` + `registry.intercept` |
-| `register_hook("PreToolUse", fn)` | `registry.add_interceptor(Event.PRE_TOOL_USE, fn)` |
-| `register_hook("PostToolUse", fn)` | `registry.add_observer(Event.ON_TOOL_END, fn)` |
-| `register_hook("Stop", fn)` | `registry.add_interceptor(Event.ON_STOP, fn)` |
-| `register_hook("UserPromptSubmit", fn)` | `registry.add_observer(Event.ON_USER_PROMPT, fn)` |
-| `load_hooks()` | 各 observer/interceptor 模块自行注册，通过 `hooks/__init__.py` 统一导入 |
-| `permission_hook(block)` | `interceptors/permission_bridge.py`（桥接到独立 permission.py） |
-| `log_hook(block)` | `observers/tool_logger.py` |
-| `large_output_hook(block, output)` | `observers/tool_logger.py` |
-| `context_inject_hook(query)` | `observers/tool_logger.py` 或独立文件 |
-| `summary_hook(messages)` | `interceptors/stop_inject.py` |
+系统有一个全局单例 `hooks_registry`（在 `hooks/__init__.py` 中），启动时调用一次 `load_defaults()` 注册所有内置 hook。
 
-## 现有回调的拆分对应
+```python
+from hooks import hooks_registry, load_defaults, Event
 
-| 当前回调名 | 类型 | 新文件 | 事件 |
-|-----------|------|--------|------|
-| `permission_hook` | 拦截 | `interceptors/permission_bridge.py` | `PRE_TOOL_USE` |
-| `log_hook` | 观察 | `observers/tool_logger.py` | `PRE_TOOL_USE`（优先级 0） |
-| `large_output_hook` | 观察 | `observers/tool_logger.py` | `ON_TOOL_END` |
-| `context_inject_hook` | 观察 | `observers/` 下 | `ON_USER_PROMPT` |
-| `summary_hook` | 拦截 | `interceptors/stop_inject.py` | `ON_STOP` |
-| `on_llm_start`（新增） | 观察 | `observers/llm_logger.py` | `ON_LLM_START` |
-| `on_llm_end`（新增） | 观察 | `observers/llm_logger.py` | `ON_LLM_END` |
-| `on_tool_error`（新增） | 观察 | `observers/tool_logger.py` | `ON_TOOL_ERROR` |
+# 启动时注册内置 hook
+load_defaults()
+
+# agent loop 中按事件触发
+hooks_registry.observe(Event.ON_LLM_START, system=system, messages=messages)
+blocked = hooks_registry.intercept(Event.PRE_TOOL_USE, block=block)
+```
+
+### 两种通道互相独立
+
+observer 和 interceptor 在内部用完全不同的 dict 存储，互不干扰：
+
+- `observe(event)` 只触发注册到该事件的 observer，不触发 interceptor
+- `intercept(event)` 只触发注册到该事件的 interceptor，不触发 observer
+
+同一个事件可以同时注册 observer 和 interceptor。例如 `PRE_TOOL_USE`：
+- observer（priority 0）打印"即将执行工具 X"
+- interceptor（priority 100）检查是否允许执行
+
+两者独立触发，各自负责各自的事。
