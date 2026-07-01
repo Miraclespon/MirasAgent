@@ -9,9 +9,9 @@ from .store import (
     delete_memory_file,
     update_memory_index,
 )
-from .pipeline import ContextCompressor
-from .micro_compact import tool_result_budget, write_transcript, estimate_size
-from .summary_compact import summarize, build_compact_instruction
+from compact.pipeline import ContextCompressor
+from compact.micro_compact import tool_result_budget, write_transcript, estimate_size
+from compact.summary_compact import summarize, build_compact_instruction
 
 __all__ = [
     "ContextCompressor",
