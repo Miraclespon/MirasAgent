@@ -9,17 +9,17 @@ ContextCompressor.compress()  统一入口
 """
 
 from typing import Callable
-from memory.config import (
+from compact.config import (
     MAX_TURNS, TOKEN_RATIO, RETENTION_RATIO,
     MIN_TRIM_TURNS, MIN_KEEP_TURNS, TRIM_TEXT_LIMIT,
     REACTIVE_KEEP_TURNS,
 )
-from memory.micro_compact import (
+from compact.micro_compact import (
     tool_result_budget, compress_turn_to_text_only,
     write_transcript, _count_tool_results, _message_has_tool_use,
     _is_tool_result_message, estimate_size,
 )
-from memory.summary_compact import summarize, fallback_summary
+from compact.summary_compact import summarize, fallback_summary
 
 
 class ContextCompressor:

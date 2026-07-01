@@ -8,7 +8,7 @@ import json
 import time
 from pathlib import Path
 from config import TOOL_RESULTS_DIR, TRANSCRIPT_DIR
-from memory.config import (
+from compact.config import (
     TOOL_RESULT_BUDGET_BYTES, PERSIST_THRESHOLD, PERSIST_PREVIEW_CHARS,
     MAX_TOOL_RESULTS_BEFORE_L2,
 )
