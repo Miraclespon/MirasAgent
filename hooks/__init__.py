@@ -1,57 +1,22 @@
-from config import WORKDIR
-from permission import check_permission
+"""Hooks system — observer (fire-and-forget) and interceptor (can block) callbacks."""
 
-HOOKS = {
-    "UserPromptSubmit": [],
-    "PreToolUse": [],
-    "PostToolUse": [],
-    "Stop": [],
-}
+from hooks.event import Event
+from hooks.registry import HookRegistry
+
+# Singleton
+registry = HookRegistry()
 
 
-def register_hook(event: str, callback):
-    HOOKS[event].append(callback)
+def load_defaults():
+    """Register all built-in hooks."""
+    from hooks.observers.llm_logger import register as reg_llm
+    from hooks.observers.tool_logger import register as reg_tool
+    from hooks.interceptors.permission_bridge import register as reg_perm
+    from hooks.interceptors.stop_inject import register as reg_stop
+    reg_llm(registry)
+    reg_tool(registry)
+    reg_perm(registry)
+    reg_stop(registry)
 
 
-def trigger_hooks(event: str, *args):
-    for callback in HOOKS[event]:
-        result = callback(*args)
-        if result is not None:
-            return result
-    return None
-
-
-def log_hook(block):
-    args_preview = str(list(block.input.values())[:2])[:60]
-    print(f"\033[90m[HOOK] {block.name}({args_preview})\033[0m")
-
-
-def permission_hook(block):
-    allowed = check_permission(block)
-    return None if allowed else f"Permission denied: {block.name}"
-
-
-def large_output_hook(block, output):
-    if len(str(output)) > 100000:
-        print(f"\033[33m[HOOK] Large output from {block.name}: {len(str(output))} chars\033[0m")
-
-
-def context_inject_hook(query: str):
-    print(f"\033[90m[HOOK] UserPromptSubmit: working in {WORKDIR}\033[0m")
-
-
-def summary_hook(messages: list):
-    tool_count = sum(
-        1 for m in messages
-        for b in (m.get("content") if isinstance(m.get("content"), list) else [])
-        if isinstance(b, dict) and b.get("type") == "tool_result"
-    )
-    print(f"\033[90m[HOOK] Stop: session used {tool_count} tool calls\033[0m")
-
-
-def load_hooks():
-    register_hook("UserPromptSubmit", context_inject_hook)
-    register_hook("PreToolUse", permission_hook)
-    register_hook("PreToolUse", log_hook)
-    register_hook("PostToolUse", large_output_hook)
-    register_hook("Stop", summary_hook)
+__all__ = ["Event", "HookRegistry", "registry", "load_defaults"]
