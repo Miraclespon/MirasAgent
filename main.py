@@ -3,7 +3,7 @@ import copy
 from config import client, MODEL
 from memory.config import MAX_REACTIVE_RETRIES
 from tools import TOOLS, ToolManager
-from hooks import registry, load_defaults, Event
+from hooks import hooks_registry, load_defaults, Event
 from prompt import update_context, get_system_prompt
 from memory import extract_memories, consolidate_memories
 from compact import tool_result_budget, estimate_size
@@ -86,7 +86,8 @@ def agent_loop(messages: list, context: dict):
             todo_list_flag = False
 
         # ---- API 调用 ----
-        registry.observe(Event.ON_LLM_START, system=system, messages=messages)
+        # [hooks observe] ON_LLM_START 调用
+        hooks_registry.observe(Event.ON_LLM_START, system=system, messages=messages)
         try:
             response = client.messages.create(
                 model=MODEL,
@@ -96,8 +97,11 @@ def agent_loop(messages: list, context: dict):
                 max_tokens=16000,
             )
             reactive_retries = 0
-            registry.observe(Event.ON_LLM_END, system=system, messages=messages, response=response)
+            # [hooks observe] ON_LLM_END 调用
+            hooks_registry.observe(Event.ON_LLM_END, system=system, messages=messages, response=response)
         except Exception as e:
+            # [hooks observe] ON_LLM_ERROR 调用
+            hooks_registry.observe(Event.ON_LLM_ERROR, error=e)
             # 上下文增长速度快于压缩触发速度时，采用应急压缩后重试
             if ("prompt_too_long" in str(e).lower() or "too many tokens" in str(
                     e).lower()) and reactive_retries < MAX_REACTIVE_RETRIES:
@@ -115,7 +119,8 @@ def agent_loop(messages: list, context: dict):
 
         # 模型不再需要工具调用 → 本轮结束
         if response.stop_reason != "tool_use":
-            force = registry.intercept(Event.ON_STOP, messages=messages)
+            # [hooks intercept] ON_STOP 调用
+            force = hooks_registry.intercept(Event.ON_STOP, messages=messages)
             if force:
                 messages.append({"role": "user", "content": force})
                 continue
@@ -146,8 +151,9 @@ def agent_loop(messages: list, context: dict):
             if block.type != "tool_use":
                 continue
 
-            # hook：工具调用前（权限检查等）
-            blocked = registry.intercept(Event.PRE_TOOL_USE, block=block)
+
+            # [hooks intercept] PRE_TOOL_USE 调用
+            blocked = hooks_registry.intercept(Event.PRE_TOOL_USE, block=block)
             if blocked:
                 results.append({"type": "tool_result", "tool_use_id": block.id, "content": str(blocked)})
                 continue
@@ -162,11 +168,13 @@ def agent_loop(messages: list, context: dict):
                                            f"Command: {block.input.get('command', '')}. "
                                            f"Result will be available when complete."})
             else:  # 同步工具调用
-                registry.observe(Event.ON_TOOL_START, block=block)
+                # [hooks intercept] ON_TOOL_START 调用
+                hooks_registry.observe(Event.ON_TOOL_START, block=block)
                 try:
                     result = execute_tool(block, mgr)
                 except Exception as e:
-                    registry.observe(Event.ON_TOOL_ERROR, block=block, error=e)
+                    # [hooks intercept] ON_TOOL_ERROR 调用
+                    hooks_registry.observe(Event.ON_TOOL_ERROR, block=block, error=e)
                     raise
                 # 如果工具调用是 todo_write，则标记为 todo_list_flag
                 if block.name == "todo_write":
@@ -186,7 +194,8 @@ def agent_loop(messages: list, context: dict):
                 else:
                     content = str(result.result)
 
-                registry.observe(Event.ON_TOOL_END, block=block, result=result)
+                # [hooks intercept] ON_TOOL_END 调用
+                hooks_registry.observe(Event.ON_TOOL_END, block=block, result=result)
                 results.append({"type": "tool_result", "tool_use_id": block.id, "content": content})
 
         if compact_happened:
@@ -205,7 +214,6 @@ def agent_loop(messages: list, context: dict):
 
 
 if __name__ == "__main__":
-    load_hooks()
     print("Enter a question, press Enter to send. Type q to quit.\n")
     history = []
     context = update_context({}, [])

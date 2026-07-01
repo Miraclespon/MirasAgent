@@ -24,6 +24,12 @@ def on_llm_end(**kwargs):
     print(f"\033[90m{report}\033[0m")
 
 
+def on_llm_error(**kwargs):
+    error = kwargs.get("error", None)
+    print(f"\033[31m[HOOK] LLM call error: {error}\033[0m")
+
+
 def register(reg: HookRegistry):
     reg.add_observer(Event.ON_LLM_START, on_llm_start, priority=0)
     reg.add_observer(Event.ON_LLM_END, on_llm_end, priority=0)
+    reg.add_observer(Event.ON_LLM_ERROR, on_llm_error, priority=0)

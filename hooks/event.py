@@ -9,6 +9,7 @@ class Event(Enum):
     ON_TOOL_START = "on_tool_start"
     ON_TOOL_END = "on_tool_end"
     ON_TOOL_ERROR = "on_tool_error"
+    ON_LLM_ERROR = "on_llm_error"
 
     # ── 拦截型 ──
     PRE_TOOL_USE = "pre_tool_use"

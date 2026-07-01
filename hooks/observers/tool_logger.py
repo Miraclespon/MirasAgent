@@ -5,12 +5,13 @@ from hooks.registry import HookRegistry
 
 
 def log_tool_use(**kwargs):
-    """记录即将执行的工具及其参数（观察型，优先级 0，先于权限检查打印）"""
+    """记录即将执行的工具及其参数（拦截型，优先级 0，先于权限检查打印，不阻断）"""
     block = kwargs.get("block")
     if block is None:
-        return
+        return None
     args_preview = str(list(getattr(block, "input", {}).values())[:2])[:60]
     print(f"\033[90m[HOOK] {block.name}({args_preview})\033[0m")
+    return None  # 不阻断，让后续拦截器继续
 
 
 def on_tool_start(**kwargs):
@@ -38,7 +39,7 @@ def on_tool_error(**kwargs):
 
 
 def register(reg: HookRegistry):
-    reg.add_observer(Event.PRE_TOOL_USE, log_tool_use, priority=0)
+    reg.add_interceptor(Event.PRE_TOOL_USE, log_tool_use, priority=0)
     reg.add_observer(Event.ON_TOOL_START, on_tool_start, priority=0)
     reg.add_observer(Event.ON_TOOL_END, on_tool_end, priority=0)
     reg.add_observer(Event.ON_TOOL_ERROR, on_tool_error, priority=0)
