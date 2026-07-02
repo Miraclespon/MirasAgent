@@ -31,6 +31,17 @@ def on_tool_end(**kwargs):
     if len(output) > 100000:
         print(f"\033[33m[HOOK] Large output from {block.name}: {len(output)} chars\033[0m")
 
+    # ── 审计日志 ──
+    try:
+        from audit.logger import write_audit
+        tool_name = block.name if block else "unknown"
+        args = getattr(block, "input", {}) or {}
+        params_summary = ", ".join(f"{k}={str(v)[:50]}" for k, v in args.items())
+        status = "ok" if getattr(result, "status", "error") == "success" else f"error: {str(getattr(result, 'result', ''))[:100]}"
+        write_audit(tool_name, params_summary, status)
+    except Exception:
+        pass
+
 
 def on_tool_error(**kwargs):
     block = kwargs.get("block")
