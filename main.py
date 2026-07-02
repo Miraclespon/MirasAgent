@@ -23,6 +23,25 @@ def agent_loop(messages: list):
         init_skill_router()
         _mem = init_memory()
         set_memory_retriever(_mem.retriever)
+
+        # Register built-in hooks (permission, logging, audit, etc.)
+        load_defaults()
+
+        # Start audit log expiration cleanup daemon (once per session)
+        from audit.logger import cleanup_audit
+        cleanup_audit()
+
+        # Register rollback and audit tools so LLM can call them
+        from checkpoint.tool import RollbackTool
+        from audit.tool import ShowAuditTool
+        from tools import ToolManager
+        mgr = ToolManager()
+        mgr.tool_classes["rollback"] = RollbackTool
+        mgr.tool_classes["show_audit"] = ShowAuditTool
+        # Refresh TOOLS/TOOL_HANDLERS so LLM sees the new tools
+        import tools
+        tools.TOOLS, tools.TOOL_HANDLERS = tools._build_compat()
+
         _memory_init_done = True
 
     reactive_retries = 0
@@ -192,6 +211,25 @@ if __name__ == "__main__":
             break
         if query.strip().lower() in ("q", "exit", ""):
             break
+
+        # ── CLI commands ──
+        if query.strip().startswith("/role "):
+            from permission.roles import switch_role, current_role
+            role_name = query.strip().split(" ")[1]
+            ok, msg = switch_role(role_name)
+            print(f"  {'[OK]' if ok else '[ERR]'} {msg}")
+            continue
+
+        if query.strip() == "/audit":
+            from audit.logger import get_audit_entries
+            entries = get_audit_entries(20)
+            if not entries:
+                print("  暂无审计记录")
+            else:
+                for e in entries:
+                    print(f"  [{e['time']}] {e['tool']:20s} | {e['status']}")
+            continue
+
         history.append({"role": "user", "content": query})
         agent_loop(history)
         for block in history[-1]["content"]:
