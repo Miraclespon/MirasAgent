@@ -16,6 +16,13 @@ class EditTool(BaseTool):
     risk_level: int = 2
     checkpointable: bool = True
 
+    def before_execute(self, **kwargs) -> "ToolResult | None":
+        from checkpoint.manager import save_checkpoint
+        path = kwargs.get("path", "")
+        if path:
+            save_checkpoint(path)
+        return None
+
     def execute(self, path: str, old_text: str, new_text: str) -> ToolResult:
         try:
             file_path = safe_path(path)
