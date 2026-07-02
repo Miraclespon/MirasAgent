@@ -20,6 +20,7 @@ class SpawnTeammateTool(BaseTool):
     name = "spawn_teammate"
     description = "[protocol] Spawn a teammate agent."
     args_schema = SpawnTeammateArgs
+    risk_level: int = 3
 
     def execute(self, name: str, role: str, prompt: str) -> ToolResult:
         from .manager import ToolManager
@@ -44,6 +45,7 @@ class RequestShutdownTool(BaseTool):
     name = "request_shutdown"
     description = "[protocol] Request a teammate to shut down."
     args_schema = RequestShutdownArgs
+    risk_level: int = 3
 
     def execute(self, teammate: str) -> ToolResult:
         req_id = new_request_id()
@@ -70,6 +72,7 @@ class ListTeammatesTool(BaseTool):
     name = "list_teammates"
     description = "[protocol] List all teammates."
     args_schema = ListTeammatesArgs
+    risk_level: int = 1
 
     def execute(self) -> ToolResult:
         teammates = list_teammates()
@@ -89,6 +92,7 @@ class SendMessageTool(BaseTool):
     name = "send_message"
     description = "[informal] Send a casual chat message. Never use this for protocol conversation."
     args_schema = SendMessageArgs
+    risk_level: int = 2
 
     def execute(self, to: str, content: str) -> ToolResult:
         BUS.send("lead", to, content)
@@ -106,6 +110,7 @@ class ReleaseRequestTool(BaseTool):
     name = "release_request"
     description = "[protocol] Release a task or request a plan from a teammate. This is how you delegate."
     args_schema = ReleaseRequestArgs
+    risk_level: int = 2
 
     def execute(self, teammate: str, task: str) -> ToolResult:
         BUS.send("lead", teammate, task, InboxMsgType.RELEASE_REQUEST)
@@ -125,6 +130,7 @@ class ReviewPlanTool(BaseTool):
     name = "review_plan"
     description = "[protocol] REQUIRED when a plan arrives in inbox. Approve or reject a submitted plan by request_id."
     args_schema = ReviewPlanArgs
+    risk_level: int = 2
 
     def execute(self, request_id: str, approve: bool, feedback: str = "") -> ToolResult:
         request = BUS.pending_requests.get(request_id)
@@ -152,6 +158,7 @@ class SubmitPlanTool(BaseTool):
     name = "submit_plan"
     description = "[protocol] Submit a plan to the Lead for review and approval."
     args_schema = SubmitPlanArgs
+    risk_level: int = 3
 
     def execute(self, from_agent: str, plan: str) -> ToolResult:
         req_id = new_request_id()
@@ -180,6 +187,7 @@ class SubmitResultTool(BaseTool):
     name = "submit_result"
     description = "[protocol] Submit completed work results to Lead. Put the actual output in content, brief description in summary."
     args_schema = SubmitResultArgs
+    risk_level: int = 3
 
     def execute(self, from_agent: str, summary: str, content: str) -> ToolResult:
         m = InboxMessage(

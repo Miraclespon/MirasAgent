@@ -11,6 +11,7 @@ class SubagentTool(BaseTool):
     name = "subagent"
     description = "Launch a subagent for a complex subtask. Returns only the final conclusion."
     args_schema = SubagentArgs
+    risk_level: int = 3
 
     def execute(self, description: str) -> ToolResult:
         from .manager import ToolManager

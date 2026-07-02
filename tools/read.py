@@ -12,6 +12,7 @@ class ReadTool(BaseTool):
     name = "read_file"
     description = "Read file contents. Set limit to read only first N lines (0 = all)."
     args_schema = ReadArgs
+    risk_level: int = 1
 
     def execute(self, path: str, limit: int = 0) -> ToolResult:
         try:

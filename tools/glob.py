@@ -13,6 +13,7 @@ class GlobTool(BaseTool):
     name = "glob"
     description = "Find files matching a glob pattern."
     args_schema = GlobArgs
+    risk_level: int = 1
 
     def execute(self, pattern: str) -> ToolResult:
         try:

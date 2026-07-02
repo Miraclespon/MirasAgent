@@ -38,6 +38,10 @@ class BaseTool(ABC):
     description: str = ""
     args_schema: type[BaseModel] | None = None
 
+    # ── Permission & checkpoint ──
+    risk_level: int = 4           # 工具基础风险等级, 1-4, 默认最高
+    checkpointable: bool = False  # 是否需要执行前文件快照
+
     # ── Lifecycle hooks ──
 
     def on_create(self) -> None:

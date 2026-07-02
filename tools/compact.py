@@ -10,6 +10,7 @@ class CompactTool(BaseTool):
     name = "compact"
     description = "Summarize earlier conversation to free context space. Provides a focus hint for what to keep."
     args_schema = CompactArgs
+    risk_level: int = 2
 
     def execute(self, focus: str = "") -> ToolResult:
         # Return sentinel — agent_loop detects this and triggers compressor.compress(force_level="deep")

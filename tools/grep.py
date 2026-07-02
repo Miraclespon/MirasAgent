@@ -16,6 +16,7 @@ class GrepTool(BaseTool):
     name = "grep"
     description = "Search for a regex pattern in files. Use glob_filter to narrow scope."
     args_schema = GrepArgs
+    risk_level: int = 1
 
     def execute(self, pattern: str, glob_filter: str = "**/*.py", max_results: int = 50) -> ToolResult:
         try:

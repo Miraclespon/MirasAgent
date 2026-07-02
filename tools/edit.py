@@ -13,6 +13,8 @@ class EditTool(BaseTool):
     name = "edit_file"
     description = "Replace exact text in a file once."
     args_schema = EditArgs
+    risk_level: int = 2
+    checkpointable: bool = True
 
     def execute(self, path: str, old_text: str, new_text: str) -> ToolResult:
         try:

@@ -12,6 +12,8 @@ class WriteTool(BaseTool):
     name = "write_file"
     description = "Write content to a file."
     args_schema = WriteArgs
+    risk_level: int = 2
+    checkpointable: bool = True
 
     def execute(self, path: str, content: str) -> ToolResult:
         try:

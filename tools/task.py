@@ -21,6 +21,7 @@ class CreateTaskTool(BaseTool):
     name = "create_task"
     description = "Create a new task. Returns the task ID — capture it for blockedBy. Create tasks ONE at a time: create prerequisites first, then use their returned IDs for dependent tasks. Do NOT batch-create dependent tasks in one turn."
     args_schema = CreateTaskArgs
+    risk_level: int = 2
 
     def execute(self, subject: str, description: str = "", blockedBy: list[str] | None = None) -> ToolResult:
         blockedBy = blockedBy or []
@@ -41,6 +42,7 @@ class ListTasksTool(BaseTool):
     name = "list_tasks"
     description = "List all tasks with status, owner, and dependencies."
     args_schema = ListTasksArgs
+    risk_level: int = 1
 
     def execute(self) -> ToolResult:
         tasks = list_tasks()
@@ -65,6 +67,7 @@ class GetTaskTool(BaseTool):
     name = "get_task"
     description = "Get full details of a specific task by ID."
     args_schema = GetTaskArgs
+    risk_level: int = 1
 
     def execute(self, task_id: str) -> ToolResult:
         try:
@@ -83,6 +86,7 @@ class ClaimTaskTool(BaseTool):
     name = "claim_task"
     description = "Claim a pending task. Sets owner, changes status to in_progress."
     args_schema = ClaimTaskArgs
+    risk_level: int = 2
 
     def execute(self, task_id: str) -> ToolResult:
         try:
@@ -102,6 +106,7 @@ class CompleteTaskTool(BaseTool):
     name = "complete_task"
     description = "Complete an in-progress task. Reports unblocked downstream tasks."
     args_schema = CompleteTaskArgs
+    risk_level: int = 2
 
     def execute(self, task_id: str) -> ToolResult:
         try:

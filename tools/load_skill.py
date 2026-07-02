@@ -11,6 +11,7 @@ class LoadSkillTool(BaseTool):
     name = "load_skill"
     description = "Load the full content of a skill by name."
     args_schema = LoadSkillArgs
+    risk_level: int = 2
 
     def execute(self, name: str) -> ToolResult:
         try:

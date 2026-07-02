@@ -37,6 +37,7 @@ class TodoWriteTool(BaseTool):
     name = "todo_write"
     description = "Create and manage a task list. Each item: {content, status} where status is pending/in_progress/completed."
     args_schema = TodoWriteArgs
+    risk_level: int = 2
 
     def execute(self, todos: list) -> ToolResult:
         global CURRENT_TODOS

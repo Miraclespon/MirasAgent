@@ -13,6 +13,7 @@ class BashTool(BaseTool):
     name = "bash"
     description = "Run a shell command."
     args_schema = BashArgs
+    risk_level: int = 3
 
     def execute(self, command: str, run_in_background: bool = False) -> ToolResult:
         try:
