@@ -1,4 +1,4 @@
-from config import client, MODEL
+from config import client, MODEL, VERBOSE_STARTUP
 from compact.config import MAX_REACTIVE_RETRIES
 from tools import TOOLS, ToolManager
 from hooks import hooks_registry, load_defaults, Event
@@ -12,6 +12,8 @@ from utils.utils import execute_tool, create_xml
 
 from skills.skill_router import init_skill_router
 
+from commands import handle as _cmd_handle
+
 
 _memory_init_done = False
 _mem: MemorySystem | None = None
@@ -20,28 +22,35 @@ _mem: MemorySystem | None = None
 def agent_loop(messages: list):
     global _memory_init_done, _mem
     if not _memory_init_done:
+        def _log(msg: str):
+            if VERBOSE_STARTUP:
+                print(f"  \033[36m[init]\033[0m {msg}")
+
+        _log("正在初始化 Skill Router...")
         init_skill_router()
+
+        _log("正在初始化记忆系统...")
         _mem = init_memory()
         set_memory_retriever(_mem.retriever)
 
-        # Register built-in hooks (permission, logging, audit, etc.)
+        _log("正在注册内置 Hooks...")
         load_defaults()
 
-        # Start audit log expiration cleanup daemon (once per session)
+        _log("正在启动审计日志清理线程...")
         from audit.logger import cleanup_audit
         cleanup_audit()
 
-        # Register rollback and audit tools so LLM can call them
+        _log("正在注册回滚/审计工具...")
         from checkpoint.tool import RollbackTool
         from audit.tool import ShowAuditTool
         from tools import ToolManager
         mgr = ToolManager()
         mgr.tool_classes["rollback"] = RollbackTool
         mgr.tool_classes["show_audit"] = ShowAuditTool
-        # Refresh TOOLS/TOOL_HANDLERS so LLM sees the new tools
         import tools
         tools.TOOLS, tools.TOOL_HANDLERS = tools._build_compat()
 
+        _log("启动完成")
         _memory_init_done = True
 
     reactive_retries = 0
@@ -107,25 +116,63 @@ def agent_loop(messages: list):
             filtered = [block for block in response.content if block.type == "text"] or response.content[:1]
         messages.append({"role": "assistant", "content": filtered})
 
-        # 模型不再需要工具调用 → 本轮结束
+        # 模型不再需要工具调用 → 检查任务完成情况
         if response.stop_reason != "tool_use":
             # [hooks intercept] ON_STOP 调用
             force = hooks_registry.intercept(Event.ON_STOP, messages=messages)
             if force:
                 messages.append({"role": "user", "content": force})
                 continue
-            # 多 Agent 场景：有活跃队友时不要退出，提醒 Lead 继续等待
+
+            # 多 Agent 场景：有活跃队友时不要退出
             from multi_agent import active_teammates
             if any(active_teammates.values()):
-                reminder_content = ("You have active teammates. Wait for their protocol messages in inbox. Do NOT end "
-                                    "the turn.")
-                messages.append({"role": "user",
-                                 "content": create_xml("Reminder", reminder_content)})
+                reminder_content = (
+                    "You have active teammates. Wait for their protocol messages "
+                    "in inbox. Do NOT end the turn."
+                )
+                messages.append({"role": "user", "content": create_xml("Reminder", reminder_content)})
                 continue
 
-            # [memory maintain]：每轮会话完成后负责淘汰+蒸馏记忆
-            maintain(_mem.lifecycle, _mem.distiller)
+            # ── finish gate: 任务未完成时拒绝结束 ──
+            from task import list_tasks, TaskStatus
+            active_tasks = list_tasks()
+            incomplete = [
+                t for t in active_tasks
+                if t.status != TaskStatus.COMPLETED
+            ]
+            if incomplete:
+                summary_lines = []
+                for t in incomplete:
+                    icon = {
+                        TaskStatus.PENDING: "○",
+                        TaskStatus.IN_PROGRESS: "●",
+                        TaskStatus.BLOCKED: "🔒",
+                    }.get(t.status, "?")
+                    summary_lines.append(
+                        f"  {icon} {t.id}: {t.subject} [{t.status.value}]"
+                    )
+                block_msg = (
+                    "Cannot end turn: the following tasks are still incomplete.\n\n"
+                    + "\n".join(summary_lines)
+                    + "\n\nContinue working on them. Claim a task from <Ready> "
+                      "or complete your current in-progress task."
+                )
+                messages.append({"role": "user", "content": block_msg})
+                continue
 
+            # All tasks completed — clean up and exit
+            if active_tasks:
+                from task import cleanup_completed
+                group_ids = set(t.group_id for t in active_tasks)
+                for gid in group_ids:
+                    deleted = cleanup_completed(gid)
+                    if deleted:
+                        print(f"  \033[32m[cleanup] deleted {len(deleted)} completed tasks: "
+                              f"{', '.join(deleted)}\033[0m")
+
+            # [memory maintain]
+            maintain(_mem.lifecycle, _mem.distiller)
             return
 
         # 如果之前触发了 todo_write，则增加计数
@@ -213,21 +260,9 @@ if __name__ == "__main__":
             break
 
         # ── CLI commands ──
-        if query.strip().startswith("/role "):
-            from permission.roles import switch_role, current_role
-            role_name = query.strip().split(" ")[1]
-            ok, msg = switch_role(role_name)
-            print(f"  {'[OK]' if ok else '[ERR]'} {msg}")
-            continue
-
-        if query.strip() == "/audit":
-            from audit.logger import get_audit_entries
-            entries = get_audit_entries(20)
-            if not entries:
-                print("  暂无审计记录")
-            else:
-                for e in entries:
-                    print(f"  [{e['time']}] {e['tool']:20s} | {e['status']}")
+        cmd_result = _cmd_handle(query, history)
+        if cmd_result is not None:
+            print(f"  {cmd_result}")
             continue
 
         history.append({"role": "user", "content": query})
