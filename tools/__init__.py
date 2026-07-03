@@ -15,6 +15,7 @@ from .manager import ToolManager
 from .bash import BashTool
 from .read import ReadTool
 from .write import WriteTool
+from .move import MoveTool
 from .edit import EditTool
 from .glob import GlobTool
 from .grep import GrepTool
@@ -22,7 +23,10 @@ from .todo_write import TodoWriteTool
 from .load_skill import LoadSkillTool
 from .compact import CompactTool
 from .subagent import SubagentTool
-from .task import CreateTaskTool, ListTasksTool, GetTaskTool, ClaimTaskTool, CompleteTaskTool
+from .task import (
+    CreateTaskTool, ListTasksTool, GetTaskTool, ClaimTaskTool, CompleteTaskTool,
+    ReleaseTaskTool, UpdateTaskTool, DeleteTaskTool,
+)
 from .multi_agent import (
     SpawnTeammateTool, RequestShutdownTool, ListTeammatesTool,
     SendMessageTool, ReleaseRequestTool, ReviewPlanTool,
@@ -31,9 +35,10 @@ from .multi_agent import (
 
 __all__ = [
     "BaseTool", "ToolResult", "ToolManager",
-    "BashTool", "ReadTool", "WriteTool", "EditTool", "GlobTool", "GrepTool",
+    "BashTool", "ReadTool", "WriteTool", "MoveTool", "EditTool", "GlobTool", "GrepTool",
     "TodoWriteTool", "LoadSkillTool", "CompactTool", "SubagentTool",
     "CreateTaskTool", "ListTasksTool", "GetTaskTool", "ClaimTaskTool", "CompleteTaskTool",
+    "ReleaseTaskTool", "UpdateTaskTool", "DeleteTaskTool",
     "SpawnTeammateTool", "RequestShutdownTool", "ListTeammatesTool",
     "SendMessageTool", "ReleaseRequestTool", "ReviewPlanTool",
     "SubmitPlanTool", "SubmitResultTool",
