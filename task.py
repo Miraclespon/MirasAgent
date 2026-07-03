@@ -16,17 +16,26 @@ Storage:
 
 import json
 import random
+import re
 import threading
 import time
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
-from config import WORKDIR
+from config import WORKDIR, TASKS_DIR
 from type.task_types import TaskType, TaskStatus
 
 # === storage paths ===
-TASKS_DIR = WORKDIR / ".tasks"
 TASKS_DIR.mkdir(exist_ok=True)
+
+_hw_lock = threading.Lock()
+
+_TASK_ID_RE = re.compile(r'^[tab]\d+$')
+
+def _validate_task_id(task_id: str) -> None:
+    """Reject task IDs that could escape the .tasks directory."""
+    if not _TASK_ID_RE.match(task_id):
+        raise ValueError(f"Invalid task_id: {task_id!r}")
 
 
 # === data model ===
@@ -54,12 +63,13 @@ def _gen_id(task_type: TaskType) -> str:
     Even if older task files are deleted, the counter never goes backwards.
     """
     hw_path = TASKS_DIR / f"{task_type.value}_highwatermark"
-    try:
-        seq = int(hw_path.read_text("utf-8").strip())
-    except (FileNotFoundError, ValueError):
-        seq = 0
-    seq += 1
-    hw_path.write_text(str(seq), "utf-8")
+    with _hw_lock:
+        try:
+            seq = int(hw_path.read_text("utf-8").strip())
+        except (FileNotFoundError, ValueError):
+            seq = 0
+        seq += 1
+        hw_path.write_text(str(seq), "utf-8")
     return f"{task_type.value}{seq}"
 
 
@@ -80,7 +90,11 @@ def _is_task_file(path: Path) -> bool:
 
 
 def load_task(task_id: str) -> Task:
+    _validate_task_id(task_id)
     data = json.loads(_task_path(task_id).read_text("utf-8"))
+    # Convert string fields back to enums
+    data["type"] = TaskType(data["type"])
+    data["status"] = TaskStatus(data["status"])
     return Task(**data)
 
 
@@ -242,6 +256,7 @@ def list_tasks() -> list[Task]:
 
 def get_task(task_id: str) -> str:
     """Get a single task as JSON string."""
+    _validate_task_id(task_id)
     task = load_task(task_id)
     task.blocks = _compute_blocks(task_id)
     return json.dumps(asdict(task), indent=2, ensure_ascii=False)
@@ -249,6 +264,7 @@ def get_task(task_id: str) -> str:
 
 def can_start(task_id: str) -> bool:
     """Check whether a task's dependencies are all satisfied."""
+    _validate_task_id(task_id)
     task = load_task(task_id)
     for dep_id in task.blockedBy:
         dep_path = _task_path(dep_id)
@@ -269,6 +285,7 @@ def claim_task(task_id: str, owner: str = "agent") -> None:
     Raises ValueError if: task doesn't exist, status is not PENDING,
     dependencies are not satisfied, or another agent already holds the lock.
     """
+    _validate_task_id(task_id)
     lock_path = _task_path(task_id).with_suffix(".lock")
     try:
         with open(lock_path, "x") as f:
@@ -302,7 +319,10 @@ def complete_task(task_id: str) -> str:
     Returns a summary message including any newly unblocked tasks.
     The task FILE is preserved (not deleted) -- cleanup happens at group level.
     """
+    _validate_task_id(task_id)
     task = load_task(task_id)
+    if task.status != TaskStatus.IN_PROGRESS:
+        raise ValueError(f"Task {task_id} is {task.status.value}, cannot complete (must be in_progress)")
     task.status = TaskStatus.COMPLETED
     save_task(task)
 
@@ -319,6 +339,7 @@ def release_task(task_id: str, owner: str = "agent") -> None:
 
     Raises ValueError if the task is not in_progress or owned by someone else.
     """
+    _validate_task_id(task_id)
     task = load_task(task_id)
     if task.status != TaskStatus.IN_PROGRESS:
         raise ValueError(f"Task {task_id} is {task.status.value}, cannot release")
@@ -339,6 +360,7 @@ def update_task(
 
     Changing blockedBy triggers cycle detection and status re-evaluation.
     """
+    _validate_task_id(task_id)
     task = load_task(task_id)
     if task.status not in (TaskStatus.PENDING, TaskStatus.BLOCKED):
         raise ValueError(f"Task {task_id} is {task.status.value}, cannot update")
@@ -363,6 +385,7 @@ def delete_task(task_id: str) -> None:
 
     Raises ValueError if the task is in_progress (must release first).
     """
+    _validate_task_id(task_id)
     task = load_task(task_id)
     if task.status == TaskStatus.IN_PROGRESS:
         raise ValueError(f"Task {task_id} is in_progress, release it first before deleting")
@@ -443,7 +466,7 @@ def scan_unclaimed_tasks() -> list[Task]:
     Compatibility wrapper used by multi_agent.py idle_poll.
     """
     return [t for t in list_tasks()
-            if t.status == TaskStatus.PENDING and not t.owner]
+            if t.status == TaskStatus.PENDING and not t.owner and can_start(t.id)]
 
 
 # ------------------------------------------------------------

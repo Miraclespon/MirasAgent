@@ -156,7 +156,8 @@ def agent_loop(messages: list):
                     "Cannot end turn: the following tasks are still incomplete.\n\n"
                     + "\n".join(summary_lines)
                     + "\n\nContinue working on them. Claim a task from <Ready> "
-                      "or complete your current in-progress task."
+                      "or complete your current in-progress task.\n"
+                      "To abandon irrelevant tasks, use list_tasks and delete_task."
                 )
                 messages.append({"role": "user", "content": block_msg})
                 continue
