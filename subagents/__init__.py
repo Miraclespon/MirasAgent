@@ -8,7 +8,7 @@ Usage:
             name="search_helper",
             description="用于联网搜索公开资料，整理搜索结果",
             system_prompt="你是一个搜索助手...",
-            tools=["bash", "grep", "glob", "read_file"],
+            tools=["bash", "grep", "glob", "read"],
         ),
     ]
     init_subagents(specs)

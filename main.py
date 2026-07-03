@@ -86,7 +86,7 @@ def agent_loop(messages: list):
         cleanup_checkpoints()
 
         _log("正在初始化子智能体系统...")
-        from subagents import init_subagents, SubAgentSpec
+        from subagents import init_subagents
         init_subagents([])
 
         _log("启动完成")
