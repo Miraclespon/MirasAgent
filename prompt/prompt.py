@@ -16,13 +16,16 @@ def _init_builder() -> PromptBuilder:
         TOOLS = []
     from prompt.sections import (
         identity, tools, workspace, skills, memory,
-        knowledge, multi_agent, task, runtime,
+        knowledge, multi_agent, task, runtime, recovery,
+        subagents,
     )
 
     b = PromptBuilder()
 
     b.register("tools",       tools.build,       priority=10)
     b.register("workspace",   workspace.build,   priority=20)
+    b.register("recovery",    recovery.build,    priority=25)
+    b.register("subagents",   subagents.build,   priority=28)
     b.register("skills",      skills.build,      priority=30)
     b.register("memory",      memory.build,      priority=40)
     b.register("knowledge",   knowledge.build,   priority=50)
