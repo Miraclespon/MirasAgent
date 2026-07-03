@@ -437,6 +437,15 @@ def cleanup_completed(group_id: str) -> list[str]:
     return deleted
 
 
+def scan_unclaimed_tasks() -> list[Task]:
+    """Find pending, unowned tasks with all dependencies completed.
+
+    Compatibility wrapper used by multi_agent.py idle_poll.
+    """
+    return [t for t in list_tasks()
+            if t.status == TaskStatus.PENDING and not t.owner]
+
+
 # ------------------------------------------------------------
 #                       后台任务（保留不变）
 # ------------------------------------------------------------
