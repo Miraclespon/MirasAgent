@@ -16,3 +16,4 @@ class SubAgentSpec:
     system_prompt: str                 # 子智能体自己的系统提示词
     tools: list[str] = field(default_factory=list)  # 可用工具名列表（字符串）
     model: str | None = None           # None = 继承主智能体模型
+    max_risk: int = 2                  # 子智能体 auto_approve 上限，超限触发事件上报
