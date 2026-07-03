@@ -3,6 +3,7 @@
 import asyncio
 
 from pydantic import BaseModel, Field
+from subagents.events import PauseExecution
 from .base import BaseTool, ToolResult
 
 
@@ -67,5 +68,23 @@ class SubagentTool(BaseTool):
         try:
             output = asyncio.run(runner.run(spec, description))
             return ToolResult.success(output)
+        except PauseExecution as pause:
+            from utils.utils import create_xml
+            lines = [
+                f"event_id: {pause.event_id}",
+                f"event_type: {pause.event_type}",
+                f"subagent: {subagent_type}",
+                f"tool: {pause.payload.get('tool')}",
+                f"args: {pause.payload.get('args')}",
+                f"risk_level: L{pause.payload.get('risk_level')}",
+                f"max_risk: L{pause.payload.get('max_risk')}",
+            ]
+            paused_xml = create_xml("subagent_paused", lines=lines)
+            instruction = (
+                f"Call resolve_event(event_id=\"{pause.event_id}\", "
+                f"approved=True/False, reason=\"...\") "
+                f"to approve or deny this operation."
+            )
+            return ToolResult.success(f"{paused_xml}\n{instruction}")
         except Exception as e:
             return ToolResult.fail(f"Subagent error: {e}")
