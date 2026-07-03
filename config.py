@@ -10,6 +10,7 @@ from model.llm import client, MODEL, chat
 WORKDIR = Path(__file__).parent.resolve()
 TRANSCRIPT_DIR = WORKDIR / ".transcripts"
 TOOL_RESULTS_DIR = WORKDIR / ".task_outputs" / "tool-results"
+TASKS_DIR = WORKDIR / ".tasks"
 
 load_dotenv(WORKDIR / '.env', override=True)
 
@@ -35,3 +36,6 @@ RERANK_BACKEND = os.getenv("RERANK_BACKEND", "llm")
 RERANK_API_URL = os.getenv("RERANK_API_URL", "")
 RERANK_API_KEY = os.getenv("RERANK_API_KEY", "")
 RERANK_MODEL_NAME = os.getenv("RERANK_MODEL_NAME", "qwen3-rerank")
+
+# ═══ 启动 ═══
+VERBOSE_STARTUP = True
