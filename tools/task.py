@@ -3,7 +3,7 @@
 from pydantic import BaseModel, Field
 from .base import BaseTool, ToolResult
 from utils.utils import create_xml
-from type.task_types import TaskType
+from task.models import TaskType
 from task import (
     create_task, list_tasks, get_task, claim_task, complete_task,
     release_task, update_task, delete_task,
