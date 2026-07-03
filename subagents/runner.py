@@ -7,6 +7,7 @@ import asyncio
 from config import client, MODEL
 from subagents.config import MAX_TURNS
 from subagents.spec import SubAgentSpec
+from subagents.events import SubAgentState
 
 
 class SubAgentRunner:
@@ -48,7 +49,7 @@ class SubAgentRunner:
         messages: list[dict] = [{"role": "user", "content": task_description}]
 
         # ── astream 循环 ──
-        for _ in range(self.max_turns):
+        for turn in range(self.max_turns):
             response = await asyncio.to_thread(
                 client.messages.create,
                 model=spec.model or MODEL,
@@ -69,6 +70,26 @@ class SubAgentRunner:
                     continue
                 handler = handlers.get(block.name)
                 if handler:
+                    # ── 权限检查 ──
+                    tool_risk = getattr(handler, "risk_level", 4)
+                    if tool_risk > spec.max_risk:
+                        from subagents.event_bus import get_bus
+                        bus = get_bus()
+                        state = SubAgentState(
+                            messages=list(messages),
+                            spec_name=spec.name,
+                            pending_block_id=block.id,
+                            pending_block_tool=block.name,
+                            pending_block_args=dict(block.input),
+                            turns_used=turn,
+                        )
+                        raise bus.emit("permission_required", {
+                            "tool": block.name,
+                            "args": dict(block.input),
+                            "risk_level": tool_risk,
+                            "max_risk": spec.max_risk,
+                        }, state)
+
                     try:
                         result = handler.execute(**block.input)
                         output = str(result.result)
@@ -98,6 +119,130 @@ class SubAgentRunner:
         return await asyncio.gather(
             *[self.run(spec, desc) for spec, desc in tasks]
         )
+
+    async def resume(self, state: SubAgentState, approved: bool,
+                     reason: str = "") -> str:
+        """从暂停点恢复执行。
+
+        state 中包含暂停前的消息历史，最后一条是 assistant 消息
+        （含待裁决的 tool_use）。恢复时：
+        - approved=True: 执行该工具，结果注入 messages
+        - approved=False: 注入拒绝消息，子智能体继续推理
+        """
+        from tools import ToolManager
+        from subagents import get_registry
+
+        registry = get_registry()
+        spec = registry.get(state.spec_name) if registry else None
+        if spec is None:
+            raise ValueError(
+                f"Spec '{state.spec_name}' not found in registry"
+            )
+
+        mgr = ToolManager()
+        tool_names = list(spec.tools)
+        tool_schemas = [
+            mgr.get_tool_schema(name)
+            for name in tool_names
+            if name in mgr.tool_classes
+        ]
+        handlers = {}
+        for name in tool_names:
+            tool = mgr.create_tool(name)
+            if tool:
+                handlers[name] = tool
+        handlers.pop("subagent", None)
+        tool_schemas = [t for t in tool_schemas if t.get("name") != "subagent"]
+
+        messages = state.messages
+
+        # 注入审批结果
+        if approved:
+            handler = handlers.get(state.pending_block_tool)
+            if handler:
+                try:
+                    result = handler.execute(**state.pending_block_args)
+                    result_content = str(result.result)
+                except Exception as e:
+                    result_content = (
+                        f"Error executing {state.pending_block_tool}: {e}"
+                    )
+            else:
+                result_content = f"Unknown tool: {state.pending_block_tool}"
+        else:
+            result_content = (
+                f"Permission denied by main agent: {reason}"
+            )
+
+        messages.append({"role": "user", "content": [{
+            "type": "tool_result",
+            "tool_use_id": state.pending_block_id,
+            "content": result_content,
+        }]})
+
+        # 继续循环
+        remaining = self.max_turns - state.turns_used
+        for _turn in range(remaining):
+            response = await asyncio.to_thread(
+                client.messages.create,
+                model=spec.model or MODEL,
+                system=spec.system_prompt,
+                messages=messages,
+                tools=tool_schemas,
+                max_tokens=8000,
+            )
+            messages.append(
+                {"role": "assistant", "content": response.content}
+            )
+
+            if response.stop_reason != "tool_use":
+                break
+
+            results = []
+            for block in response.content:
+                if block.type != "tool_use":
+                    continue
+                handler = handlers.get(block.name)
+                if handler:
+                    tool_risk = getattr(handler, "risk_level", 4)
+                    if tool_risk > spec.max_risk:
+                        from subagents.event_bus import get_bus
+                        bus = get_bus()
+                        next_state = SubAgentState(
+                            messages=list(messages),
+                            spec_name=spec.name,
+                            pending_block_id=block.id,
+                            pending_block_tool=block.name,
+                            pending_block_args=dict(block.input),
+                            turns_used=state.turns_used + _turn + 1,
+                        )
+                        raise bus.emit("permission_required", {
+                            "tool": block.name,
+                            "args": dict(block.input),
+                            "risk_level": tool_risk,
+                            "max_risk": spec.max_risk,
+                        }, next_state)
+
+                    try:
+                        result = handler.execute(**block.input)
+                        output = str(result.result)
+                    except Exception as e:
+                        output = f"Error executing {block.name}: {e}"
+                else:
+                    output = f"Unknown tool: {block.name}"
+                results.append({
+                    "type": "tool_result",
+                    "tool_use_id": block.id,
+                    "content": output,
+                })
+            messages.append({"role": "user", "content": results})
+
+        for msg in reversed(messages):
+            if msg["role"] == "assistant":
+                text = self._extract_text(msg["content"])
+                if text:
+                    return text
+        return "Subagent stopped without final answer."
 
     @staticmethod
     def _extract_text(content) -> str:
