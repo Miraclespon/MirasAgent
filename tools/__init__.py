@@ -23,10 +23,13 @@ from .todo_write import TodoWriteTool
 from .load_skill import LoadSkillTool
 from .compact import CompactTool
 from .subagent import SubagentTool
+from .resolve_event import ResolveEventTool
 from .task import (
     CreateTaskTool, ListTasksTool, GetTaskTool, ClaimTaskTool, CompleteTaskTool,
     ReleaseTaskTool, UpdateTaskTool, DeleteTaskTool,
 )
+from .rollback import RollbackTool
+from .show_audit import ShowAuditTool
 from .multi_agent import (
     SpawnTeammateTool, RequestShutdownTool, ListTeammatesTool,
     SendMessageTool, ReleaseRequestTool, ReviewPlanTool,
@@ -36,12 +39,13 @@ from .multi_agent import (
 __all__ = [
     "BaseTool", "ToolResult", "ToolManager",
     "BashTool", "ReadTool", "WriteTool", "MoveTool", "EditTool", "GlobTool", "GrepTool",
-    "TodoWriteTool", "LoadSkillTool", "CompactTool", "SubagentTool",
+    "TodoWriteTool", "LoadSkillTool", "CompactTool", "SubagentTool", "ResolveEventTool",
     "CreateTaskTool", "ListTasksTool", "GetTaskTool", "ClaimTaskTool", "CompleteTaskTool",
     "ReleaseTaskTool", "UpdateTaskTool", "DeleteTaskTool",
     "SpawnTeammateTool", "RequestShutdownTool", "ListTeammatesTool",
     "SendMessageTool", "ReleaseRequestTool", "ReviewPlanTool",
     "SubmitPlanTool", "SubmitResultTool",
+    "RollbackTool", "ShowAuditTool",
     "TOOLS", "TOOL_HANDLERS",
 ]
 
