@@ -1,12 +1,16 @@
 from enum import Enum
 
 
-class TaskStatus(str, Enum):
-    """协议请求的审批状态。"""
-    PENDING = "pending"  # 待处理
-    CLAIMED = "claimed"  # 已被认领
-    IN_PROGRESS = "in_progress"  # 处理中
-    COMPLETED = "completed"  # 已完成
+class TaskType(str, Enum):
+    """Task type determines ID prefix and storage namespace."""
+    GENERAL = "t"     # 普通任务
+    BASH = "b"        # bash 后台任务
+    AGENT = "a"       # agent/teammate 任务
 
-    # ==== error ====
+
+class TaskStatus(str, Enum):
+    """Task lifecycle states."""
+    PENDING = "pending"
+    IN_PROGRESS = "in_progress"
     BLOCKED = "blocked"
+    COMPLETED = "completed"
