@@ -1,34 +1,77 @@
-"""Task management tools: create, list, get, claim, complete."""
+"""Task management tools: create, list, get, claim, complete, release, update, delete."""
 
 from pydantic import BaseModel, Field
 from .base import BaseTool, ToolResult
 from utils.utils import create_xml
-from task import create_task, list_tasks, get_task, claim_task, complete_task
+from type.task_types import TaskType
+from task import (
+    create_task, list_tasks, get_task, claim_task, complete_task,
+    release_task, update_task, delete_task,
+)
 
 
 # ── CreateTask ──
 
 class CreateTaskArgs(BaseModel):
-    subject: str = Field(description="Task subject")
-    description: str = Field(default="", description="The description of task")
+    subject: str = Field(description="Task subject — short and clear")
+    description: str = Field(default="", description="What needs to be done + acceptance criteria")
+    type: str = Field(default="t", description="Task type: 't' (general), 'b' (bash), 'a' (agent)")
     blockedBy: list[str] = Field(
         default_factory=list,
-        description="REAL task IDs from previous create_task returns (e.g., 'task_1782370574_0557'). NEVER invent IDs like 'task_1'."
+        description="IDs of tasks that must complete before this one can start. "
+                    "Use the EXACT IDs returned by previous create_task calls (e.g., 't1'). "
+                    "NEVER invent IDs."
+    )
+    group_id: str | None = Field(
+        default=None,
+        description="Group ID to add this task to. Leave empty for a new group."
     )
 
 
 class CreateTaskTool(BaseTool):
     name = "create_task"
-    description = "Create a new task. Returns the task ID — capture it for blockedBy. Create tasks ONE at a time: create prerequisites first, then use their returned IDs for dependent tasks. Do NOT batch-create dependent tasks in one turn."
+    description = (
+        "Create a new task in the DAG. Returns the task ID — capture it for blockedBy. "
+        "Create tasks ONE at a time: create prerequisites first, then use their returned IDs "
+        "for dependent tasks. Do NOT batch-create dependent tasks in one turn."
+    )
     args_schema = CreateTaskArgs
     risk_level: int = 2
 
-    def execute(self, subject: str, description: str = "", blockedBy: list[str] | None = None) -> ToolResult:
+    def execute(
+        self, subject: str, description: str = "",
+        type: str = "t", blockedBy: list[str] | None = None,
+        group_id: str | None = None,
+    ) -> ToolResult:
         blockedBy = blockedBy or []
-        task = create_task(subject, description, blockedBy)
+        try:
+            task_type = TaskType(type)
+        except ValueError:
+            return ToolResult.fail(f"Invalid task type '{type}'. Must be one of: t, b, a")
+
+        try:
+            task = create_task(
+                subject=subject,
+                description=description,
+                task_type=task_type,
+                blockedBy=blockedBy,
+                group_id=group_id,
+            )
+        except ValueError as e:
+            return ToolResult.fail(str(e))
+
         deps = f" (blockedBy: {', '.join(blockedBy)})" if blockedBy else ""
-        print(f"  \033[34m[create] {task.subject}{deps}\033[0m")
-        text = create_xml("Task", task_id=task.id, subject=task.subject, blockedBy=task.blockedBy)
+        status_note = " [BLOCKED]" if task.status.value == "blocked" else ""
+        print(f"  \033[34m[create] {task.id}: {task.subject}{deps}{status_note}\033[0m")
+
+        text = create_xml(
+            "Task",
+            task_id=task.id,
+            subject=task.subject,
+            status=task.status.value,
+            blockedBy=", ".join(task.blockedBy),
+            group_id=task.group_id,
+        )
         return ToolResult.success(f"Created Task:{text}")
 
 
@@ -40,7 +83,7 @@ class ListTasksArgs(BaseModel):
 
 class ListTasksTool(BaseTool):
     name = "list_tasks"
-    description = "List all tasks with status, owner, and dependencies."
+    description = "List all tasks with status, owner, and dependency arrows."
     args_schema = ListTasksArgs
     risk_level: int = 1
 
@@ -50,10 +93,16 @@ class ListTasksTool(BaseTool):
             return ToolResult.success("No tasks. Use create_task to add some.")
         lines = []
         for t in tasks:
-            icon = {"pending": "○", "in_progress": "●", "completed": "✓"}.get(t.status, "?")
-            deps = f" (blockedBy: {', '.join(t.blockedBy)})" if t.blockedBy else ""
+            icon = {
+                "pending": "○", "in_progress": "●",
+                "blocked": "🔒", "completed": "✓",
+            }.get(t.status.value, "?")
+            deps = f" ← ({', '.join(t.blockedBy)})" if t.blockedBy else ""
+            downstream = f" → ({', '.join(t.blocks)})" if t.blocks else ""
             owner = f" [{t.owner}]" if t.owner else ""
-            lines.append(f"  {icon} {t.id}: {t.subject} [{t.status}]{owner}{deps}")
+            lines.append(
+                f"  {icon} {t.id}: {t.subject} [{t.status.value}]{owner}{deps}{downstream}"
+            )
         return ToolResult.success("\n".join(lines))
 
 
@@ -73,18 +122,22 @@ class GetTaskTool(BaseTool):
         try:
             return ToolResult.success(get_task(task_id))
         except FileNotFoundError:
-            return ToolResult.fail(f"Error: Task {task_id} not found")
+            return ToolResult.fail(f"Task {task_id} not found")
 
 
 # ── ClaimTask ──
 
 class ClaimTaskArgs(BaseModel):
-    task_id: str = Field(description="The task ID to claim")
+    task_id: str = Field(description="The task ID to claim (must be in <Ready> section)")
 
 
 class ClaimTaskTool(BaseTool):
     name = "claim_task"
-    description = "Claim a pending task. Sets owner, changes status to in_progress."
+    description = (
+        "Claim a pending task from the <Ready> section. "
+        "Only tasks in <Ready> are claimable — blocked or in-progress tasks will be rejected. "
+        "Claim exactly ONE task at a time."
+    )
     args_schema = ClaimTaskArgs
     risk_level: int = 2
 
@@ -92,8 +145,8 @@ class ClaimTaskTool(BaseTool):
         try:
             claim_task(task_id, owner="agent")
             return ToolResult.success(f"Claimed {task_id}")
-        except Exception as e:
-            return ToolResult.fail(f"Error: {e}")
+        except (ValueError, FileNotFoundError) as e:
+            return ToolResult.fail(str(e))
 
 
 # ── CompleteTask ──
@@ -104,12 +157,104 @@ class CompleteTaskArgs(BaseModel):
 
 class CompleteTaskTool(BaseTool):
     name = "complete_task"
-    description = "Complete an in-progress task. Reports unblocked downstream tasks."
+    description = (
+        "Mark an in-progress task as completed. "
+        "Automatically unblocks downstream tasks — they will appear in <Ready>."
+    )
     args_schema = CompleteTaskArgs
     risk_level: int = 2
 
     def execute(self, task_id: str) -> ToolResult:
         try:
             return ToolResult.success(complete_task(task_id))
-        except Exception as e:
-            return ToolResult.fail(f"Error: {e}")
+        except (FileNotFoundError, Exception) as e:
+            return ToolResult.fail(str(e))
+
+
+# ── ReleaseTask (NEW) ──
+
+class ReleaseTaskArgs(BaseModel):
+    task_id: str = Field(description="The task ID to release back to the pool")
+
+
+class ReleaseTaskTool(BaseTool):
+    name = "release_task"
+    description = (
+        "Release an in-progress task back to pending. "
+        "Use when you cannot complete the current task and need to work on something else."
+    )
+    args_schema = ReleaseTaskArgs
+    risk_level: int = 2
+
+    def execute(self, task_id: str) -> ToolResult:
+        try:
+            release_task(task_id, owner="agent")
+            return ToolResult.success(f"Released {task_id} back to pending")
+        except (ValueError, FileNotFoundError) as e:
+            return ToolResult.fail(str(e))
+
+
+# ── UpdateTask (NEW) ──
+
+class UpdateTaskArgs(BaseModel):
+    task_id: str = Field(description="The task ID to update")
+    subject: str | None = Field(default=None, description="New subject (optional)")
+    description: str | None = Field(default=None, description="New description (optional)")
+    blockedBy: list[str] | None = Field(
+        default=None,
+        description="New dependency list (optional). Replaces current blockedBy entirely."
+    )
+
+
+class UpdateTaskTool(BaseTool):
+    name = "update_task"
+    description = (
+        "Update a pending or blocked task's subject, description, or dependencies. "
+        "Cannot modify in-progress tasks (release first). "
+        "Changing blockedBy triggers cycle detection."
+    )
+    args_schema = UpdateTaskArgs
+    risk_level: int = 2
+
+    def execute(
+        self, task_id: str,
+        subject: str | None = None,
+        description: str | None = None,
+        blockedBy: list[str] | None = None,
+    ) -> ToolResult:
+        try:
+            task = update_task(
+                task_id=task_id,
+                subject=subject,
+                description=description,
+                blockedBy=blockedBy,
+            )
+            return ToolResult.success(
+                f"Updated {task_id}: status={task.status.value}"
+            )
+        except (ValueError, FileNotFoundError) as e:
+            return ToolResult.fail(str(e))
+
+
+# ── DeleteTask (NEW) ──
+
+class DeleteTaskArgs(BaseModel):
+    task_id: str = Field(description="The task ID to delete (must be pending or blocked)")
+
+
+class DeleteTaskTool(BaseTool):
+    name = "delete_task"
+    description = (
+        "Delete a pending or blocked task. "
+        "Removes the task and cleans up its references from other tasks' dependencies. "
+        "Cannot delete in-progress tasks (release first)."
+    )
+    args_schema = DeleteTaskArgs
+    risk_level: int = 2
+
+    def execute(self, task_id: str) -> ToolResult:
+        try:
+            delete_task(task_id)
+            return ToolResult.success(f"Deleted {task_id}")
+        except (ValueError, FileNotFoundError) as e:
+            return ToolResult.fail(str(e))
