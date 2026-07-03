@@ -35,11 +35,11 @@ class SubAgentRunner:
             for name in tool_names
             if name in mgr.tool_classes
         ]
-        handlers = {
-            name: mgr.create_tool(name)
-            for name in tool_names
-            if mgr.create_tool(name)
-        }
+        handlers = {}
+        for name in tool_names:
+            tool = mgr.create_tool(name)
+            if tool:
+                handlers[name] = tool
 
         # 禁止递归：子智能体不能调用 subagent 工具
         handlers.pop("subagent", None)
@@ -69,8 +69,11 @@ class SubAgentRunner:
                     continue
                 handler = handlers.get(block.name)
                 if handler:
-                    result = handler.execute(**block.input)
-                    output = str(result.result)
+                    try:
+                        result = handler.execute(**block.input)
+                        output = str(result.result)
+                    except Exception as e:
+                        output = f"Error executing {block.name}: {e}"
                 else:
                     output = f"Unknown tool: {block.name}"
                 results.append({
