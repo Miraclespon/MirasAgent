@@ -8,6 +8,7 @@ from config import client, MODEL
 from subagents.config import MAX_TURNS
 from subagents.spec import SubAgentSpec
 from subagents.events import SubAgentState
+from subagents.state import RunState
 from subagents.prompt import build_subagent_system_prompt
 
 
@@ -24,8 +25,20 @@ class SubAgentRunner:
     def __init__(self, max_turns: int = MAX_TURNS):
         self.max_turns = max_turns
 
-    async def run(self, spec: SubAgentSpec, task_description: str) -> str:
+    async def run(self, spec: SubAgentSpec, task_description: str,
+                  run_id: str = "") -> str:
         """执行单个子智能体，返回最终文本结果。"""
+        import uuid
+        import json as _json
+
+        from subagents.checkpoint import get_checkpoint_manager
+
+        if not run_id:
+            run_id = f"sub_{uuid.uuid4().hex[:6]}"
+
+        ckpt = get_checkpoint_manager()
+        tool_calls_done: list[str] = []
+
         from tools import ToolManager
 
         mgr = ToolManager()
@@ -82,6 +95,7 @@ class SubAgentRunner:
                               f"({str(dict(block.input))[:120]}) [L{tool_risk} > L{spec.max_risk}]")
                         from subagents.event_bus import get_bus
                         bus = get_bus()
+                        # 保存当前的Agent状态
                         state = SubAgentState(
                             messages=list(messages),
                             spec_name=spec.name,
@@ -89,7 +103,24 @@ class SubAgentRunner:
                             pending_block_tool=block.name,
                             pending_block_args=dict(block.input),
                             turns_used=turn,
+                            run_id=run_id,
+                            messages_json=_json.dumps(messages, default=str),
                         )
+                        ckpt.save(RunState(
+                            run_id=run_id,
+                            spec_name=spec.name,
+                            task_description=task_description,
+                            messages_json=_json.dumps(messages, default=str),
+                            turns_used=turn,
+                            tool_calls_done=list(tool_calls_done),
+                            pending_block={
+                                "tool": block.name,
+                                "args": dict(block.input),
+                                "risk_level": tool_risk,
+                                "max_risk": spec.max_risk,
+                            },
+                        ))
+                        # 发送权限请求
                         raise bus.emit("permission_required", {
                             "tool": block.name,
                             "args": dict(block.input),
@@ -101,6 +132,18 @@ class SubAgentRunner:
                     try:
                         result = handler.execute(**block.input)
                         output = str(result.result)
+                        tool_calls_done.append(
+                            f"{block.name}:{str(dict(block.input))[:80]}"
+                        )
+                        ckpt.save(RunState(
+                            run_id=run_id,
+                            spec_name=spec.name,
+                            task_description=task_description,
+                            messages_json=_json.dumps(messages, default=str),
+                            turns_used=turn,
+                            tool_calls_done=list(tool_calls_done),
+                            pending_block=None,
+                        ))
                     except Exception as e:
                         output = f"Error executing {block.name}: {e}"
                 else:
@@ -111,6 +154,9 @@ class SubAgentRunner:
                     "content": output,
                 })
             messages.append({"role": "user", "content": results})
+
+        # 正常完成，清理快照
+        ckpt.delete(run_id)
 
         # ── 提取最终文本 ──
         for msg in reversed(messages):
@@ -137,6 +183,13 @@ class SubAgentRunner:
         - approved=True: 执行该工具，结果注入 messages
         - approved=False: 注入拒绝消息，子智能体继续推理
         """
+        import json as _json
+
+        from subagents.checkpoint import get_checkpoint_manager
+
+        ckpt = get_checkpoint_manager()
+        tool_calls_done: list[str] = []
+
         from tools import ToolManager
         from subagents import get_registry
 
@@ -188,6 +241,11 @@ class SubAgentRunner:
             "content": result_content,
         }]})
 
+        if approved and state.pending_block_tool:
+            tool_calls_done.append(
+                f"{state.pending_block_tool}:{str(state.pending_block_args)[:80]}"
+            )
+
         # 继续循环
         system_prompt = build_subagent_system_prompt(spec, tool_schemas)
         remaining = self.max_turns - state.turns_used
@@ -235,6 +293,18 @@ class SubAgentRunner:
                     try:
                         result = handler.execute(**block.input)
                         output = str(result.result)
+                        tool_calls_done.append(
+                            f"{block.name}:{str(dict(block.input))[:80]}"
+                        )
+                        ckpt.save(RunState(
+                            run_id=state.run_id,
+                            spec_name=spec.name,
+                            task_description="(resumed)",
+                            messages_json=_json.dumps(messages, default=str),
+                            turns_used=state.turns_used + _turn + 1,
+                            tool_calls_done=list(tool_calls_done),
+                            pending_block=None,
+                        ))
                     except Exception as e:
                         output = f"Error executing {block.name}: {e}"
                 else:
@@ -245,6 +315,9 @@ class SubAgentRunner:
                     "content": output,
                 })
             messages.append({"role": "user", "content": results})
+
+        # 正常完成，清理快照
+        ckpt.delete(state.run_id)
 
         for msg in reversed(messages):
             if msg["role"] == "assistant":
