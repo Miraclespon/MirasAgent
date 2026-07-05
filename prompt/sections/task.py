@@ -86,15 +86,18 @@ def build(builder, query=None, **_kw) -> str:
     # Execution protocol
     sections.append(
         "## Task Execution Protocol\n\n"
-        "1. View the <Ready> section above — these are the tasks you can execute RIGHT NOW\n"
-        "2. Choose exactly ONE task from <Ready> and call claim_task(task_id) to claim it\n"
-        "3. Work on the claimed task using available tools, then call complete_task(task_id)\n"
-        "4. After completing, the next ready task(s) will appear — claim the next one\n"
-        "5. Never claim more than one task at a time\n"
-        "6. If stuck on a task, call release_task(task_id) to return it to the pool\n"
-        "7. If you need to change a task's description or dependencies, use update_task\n"
-        "8. Delete unnecessary tasks with delete_task (only pending/blocked tasks can be deleted)\n"
-        "9. Only call submit_result when ALL tasks are completed"
+        "1. When creating tasks, specify subagent_type to delegate to a sub-agent "
+        "(see <available_subagents>). Tasks WITH subagent_type are AUTO-CLAIMED by the "
+        "sub-agent pool — you MUST NOT claim them manually.\n"
+        "2. Only claim tasks that have NO subagent_type (general tasks you handle yourself).\n"
+        "3. View <Ready> — claim exactly ONE untyped task, complete it, then the next.\n"
+        "4. Never claim more than one task at a time.\n"
+        "5. If stuck on a task, call release_task(task_id) to return it to the pool.\n"
+        "6. If you see <subagent_paused> in a tool result, the sub-agent is waiting for "
+        "permission approval. YOU MUST WAIT for the user to confirm before calling "
+        "resolve_event. Do NOT approve on your own.\n"
+        "7. Update tasks with update_task. Delete with delete_task.\n"
+        "8. Only call submit_result when ALL tasks are completed."
     )
 
     return "\n".join(sections)

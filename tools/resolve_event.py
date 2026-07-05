@@ -39,7 +39,7 @@ class ResolveEventTool(BaseTool):
         "用此工具批准或拒绝请求的操作。"
     )
     args_schema = ResolveEventArgs
-    risk_level: int = 2
+    risk_level: int = 3
     checkpointable: bool = True
 
     def validate_args(self, **kwargs) -> str | None:
