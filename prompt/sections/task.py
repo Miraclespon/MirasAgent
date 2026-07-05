@@ -10,6 +10,8 @@ def _build_task_xml(task) -> str:
         create_xml("ID", task.id),
         create_xml("Subject", task.subject),
     ]
+    if getattr(task, "subagent_type", None):
+        parts.append(create_xml("SubagentType", task.subagent_type))
     if task.description:
         parts.append(create_xml("Description", task.description))
     if task.blockedBy:
