@@ -27,7 +27,7 @@ class CheckpointManager:
     def save(self, state: RunState) -> None:
         """覆盖写入 sub_{run_id}.json。"""
         state.touch()
-        filepath = self._dir / f"{state.run_id}.json"
+        filepath = self._dir / f"sub_{state.run_id}.json"
         filepath.write_text(
             _json.dumps(asdict(state), ensure_ascii=False, indent=2),
             encoding="utf-8",
@@ -35,7 +35,7 @@ class CheckpointManager:
 
     def load(self, run_id: str) -> RunState | None:
         """加载快照，文件不存在返回 None。"""
-        filepath = self._dir / f"{run_id}.json"
+        filepath = self._dir / f"sub_{run_id}.json"
         if not filepath.exists():
             return None
         try:
@@ -46,7 +46,7 @@ class CheckpointManager:
 
     def delete(self, run_id: str) -> None:
         """子 agent 正常结束后清理快照。"""
-        filepath = self._dir / f"{run_id}.json"
+        filepath = self._dir / f"sub_{run_id}.json"
         if filepath.exists():
             filepath.unlink()
 
