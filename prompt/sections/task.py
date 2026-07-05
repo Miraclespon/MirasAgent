@@ -86,16 +86,28 @@ def build(builder, query=None, **_kw) -> str:
     # Execution protocol
     sections.append(
         "## Task Execution Protocol\n\n"
-        "1. When creating tasks, specify subagent_type to delegate to a sub-agent "
-        "(see <available_subagents>). Tasks WITH subagent_type are AUTO-CLAIMED by the "
-        "sub-agent pool — you MUST NOT claim them manually.\n"
-        "2. Only claim tasks that have NO subagent_type (general tasks you handle yourself).\n"
-        "3. View <Ready> — claim exactly ONE untyped task, complete it, then the next.\n"
-        "4. Never claim more than one task at a time.\n"
-        "5. If stuck on a task, call release_task(task_id) to return it to the pool.\n"
-        "6. If you see <subagent_paused> in a tool result, the sub-agent is waiting for "
-        "permission approval. YOU MUST WAIT for the user to confirm before calling "
-        "resolve_event. Do NOT approve on your own.\n"
+
+        "### Creating tasks\n"
+        "When creating a task, specify subagent_type=\"<name>\" to delegate to a "
+        "registered sub-agent. The sub-agent pool will auto-claim such tasks.\n"
+        "Do NOT mention sub-agent names in the description text — only the "
+        "subagent_type parameter matters.\n\n"
+
+        "### After creating tasks\n"
+        "- Tasks WITH subagent_type set → they will be auto-claimed. "
+        "Do NOT claim them. Move on to other work.\n"
+        "- Tasks WITHOUT subagent_type → YOU must claim_task() "
+        "and complete them yourself. Do not wait.\n"
+        "- NEVER poll get_task() waiting for a task to complete. "
+        "If you did not claim it, someone else will. If no one claims it, "
+        "either claim it yourself or check if subagent_type is missing.\n\n"
+
+        "### General rules\n"
+        "3. Claim exactly one untyped task at a time.\n"
+        "4. Complete it before claiming the next.\n"
+        "5. If stuck, call release_task to return it to the pool.\n"
+        "6. If you see <subagent_paused>, wait for user to confirm "
+        "before calling resolve_event.\n"
         "7. Update tasks with update_task. Delete with delete_task.\n"
         "8. Only call submit_result when ALL tasks are completed."
     )
