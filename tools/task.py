@@ -26,6 +26,10 @@ class CreateTaskArgs(BaseModel):
         default=None,
         description="Group ID to add this task to. Leave empty for a new group."
     )
+    subagent_type: str | None = Field(
+        default=None,
+        description="由哪种子智能体自动执行，不填则由主智能体手动执行"
+    )
 
 
 class CreateTaskTool(BaseTool):
@@ -42,6 +46,7 @@ class CreateTaskTool(BaseTool):
         self, subject: str, description: str = "",
         type: str = "t", blockedBy: list[str] | None = None,
         group_id: str | None = None,
+        subagent_type: str | None = None,
     ) -> ToolResult:
         blockedBy = blockedBy or []
         try:
@@ -56,6 +61,7 @@ class CreateTaskTool(BaseTool):
                 task_type=task_type,
                 blockedBy=blockedBy,
                 group_id=group_id,
+                subagent_type=subagent_type,
             )
         except ValueError as e:
             return ToolResult.fail(str(e))
