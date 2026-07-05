@@ -7,9 +7,9 @@
 from __future__ import annotations
 
 import json as _json
+import threading
 import time
 from dataclasses import asdict
-from pathlib import Path
 
 from checkpoint.config import CHECKPOINT_DIR
 from subagents.state import RunState
@@ -24,14 +24,18 @@ class CheckpointManager:
         self._dir = _SUBAGENT_CHECKPOINT_DIR
         self._dir.mkdir(parents=True, exist_ok=True)
 
-    def save(self, state: RunState) -> None:
-        """覆盖写入 sub_{run_id}.json。"""
+    def save(self, state: RunState) -> bool:
+        """覆盖写入 sub_{run_id}.json。成功返回 True，失败返回 False。"""
         state.touch()
         filepath = self._dir / f"sub_{state.run_id}.json"
-        filepath.write_text(
-            _json.dumps(asdict(state), ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
+        try:
+            filepath.write_text(
+                _json.dumps(asdict(state), ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            return True
+        except Exception:
+            return False
 
     def load(self, run_id: str) -> RunState | None:
         """加载快照，文件不存在返回 None。"""
@@ -47,8 +51,11 @@ class CheckpointManager:
     def delete(self, run_id: str) -> None:
         """子 agent 正常结束后清理快照。"""
         filepath = self._dir / f"sub_{run_id}.json"
-        if filepath.exists():
-            filepath.unlink()
+        try:
+            if filepath.exists():
+                filepath.unlink()
+        except Exception:
+            pass
 
     def list_pending(self) -> list[RunState]:
         """列出所有 pending_block 不为空的快照——供崩溃恢复。"""
@@ -79,11 +86,14 @@ class CheckpointManager:
 
 # 全局单例
 _mgr: CheckpointManager | None = None
+_lock = threading.Lock()
 
 
 def get_checkpoint_manager() -> CheckpointManager:
-    """获取 CheckpointManager 全局单例。"""
+    """获取 CheckpointManager 全局单例（线程安全）。"""
     global _mgr
     if _mgr is None:
-        _mgr = CheckpointManager()
+        with _lock:
+            if _mgr is None:
+                _mgr = CheckpointManager()
     return _mgr
