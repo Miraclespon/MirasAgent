@@ -18,4 +18,13 @@ def build(builder, query=None, **_kw) -> str:
     from utils.utils import create_xml
 
     lines = [f"{s['name']}: {s['description']}" for s in specs]
-    return create_xml("available_subagents", lines=lines)
+    xml = create_xml("available_subagents", lines=lines)
+    xml += (
+        "\nTo delegate a task to a registered sub-agent above, "
+        "use create_task(subagent_type=\"<name>\", subject=\"...\", description=\"...\"). "
+        "The sub-agent pool will automatically claim and execute the task. "
+        "Do NOT call the subagent tool for registered sub-agents. "
+        "The subagent tool is ONLY for creating temporary one-off helpers "
+        "(name + system_prompt)."
+    )
+    return xml

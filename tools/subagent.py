@@ -1,4 +1,9 @@
-"""Subagent tool — 主智能体通过此工具将任务委派给子智能体。"""
+"""Subagent tool — 动态创建临时子智能体，同步执行返回结果。
+
+静态注册的子智能体走任务板：
+  create_task(subagent_type="researcher", subject="...", description="...")
+  → pool idle loop 自动认领执行 → 下一轮任务板显示完成
+"""
 
 import asyncio
 
@@ -7,118 +12,83 @@ from .base import BaseTool, ToolResult
 
 
 class SubagentArgs(BaseModel):
-    # ── 静态模式 ──
-    subagent_type: str | None = Field(
-        default=None,
-        description="注册表里的子智能体名称，从 <available_subagents> 列表中选择"
+    name: str = Field(
+        description="临时子智能体的名称"
     )
-    # ── 动态模式 ──
-    name: str | None = Field(
-        default=None,
-        description="动态创建：临时子智能体的名称"
+    system_prompt: str = Field(
+        description="临时子智能体的系统提示词"
     )
-    system_prompt: str | None = Field(
-        default=None,
-        description="动态创建：子智能体的系统提示词"
+    description: str = Field(
+        description="交给子智能体的任务描述"
     )
     tools: list[str] | None = Field(
         default=None,
-        description="动态创建：可用工具名列表"
+        description="可用工具名列表，默认 ['grep', 'glob', 'read_file']"
     )
     max_risk: int | None = Field(
         default=None,
-        description="动态创建：权限上限，默认 2"
-    )
-    # ── 共用 ──
-    description: str = Field(
-        description="交给子智能体的任务描述"
+        description="权限上限，默认 2"
     )
 
 
 class SubagentTool(BaseTool):
-    """主智能体通过此工具将任务委派给子智能体。
+    """动态创建临时子智能体，同步执行并返回最终文本。
 
-    静态模式（查注册表）：
-      subagent(subagent_type="search_helper", description="搜索资料")
-
-    动态模式（现场创建临时助手）：
+    用法：
       subagent(name="tmp_searcher", system_prompt="你是搜索专家...",
-               tools=["grep"], description="搜索资料")
+               description="搜索所有包含 TODO 的文件")
 
-    流程：
-      1. 静态模式从 registry 取出 SubAgentSpec
-      2. 动态模式现场构造 SubAgentSpec
-      3. 调用 runner.run(spec, description) 异步执行
-      4. 返回子智能体的最终文本结果
+    注意：要用注册表里的静态子智能体，请通过任务板委派：
+      create_task(subagent_type="researcher", subject="...", description="...")
     """
 
     name = "subagent"
     description = (
-        "将复杂任务委派给专门的子智能体执行。"
-        "两种模式：1) subagent_type 指定注册表里的助手；"
-        "2) name+system_prompt 动态创建临时助手。"
-        "子智能体会独立完成子任务，返回最终结论。"
+        "动态创建临时子智能体执行一次性任务。"
+        "要委派任务给注册表里的静态子智能体，使用 "
+        "create_task(subagent_type=\"<name>\", ...) 通过任务板自动调度。"
     )
     args_schema = SubagentArgs
     risk_level: int = 2
     checkpointable: bool = True
 
     def validate_args(self, **kwargs) -> str | None:
-        subagent_type = kwargs.get("subagent_type", "").strip() if kwargs.get("subagent_type") else ""
         name = kwargs.get("name", "").strip() if kwargs.get("name") else ""
         system_prompt = kwargs.get("system_prompt", "").strip() if kwargs.get("system_prompt") else ""
         desc = kwargs.get("description", "").strip()
 
+        if not name:
+            return "name is required"
+        if not system_prompt:
+            return "system_prompt is required"
         if not desc:
             return "description is required and must not be empty"
         if len(desc) > 5000:
             return f"description too long ({len(desc)} chars, max 5000)"
-        if not subagent_type and not (name and system_prompt):
-            return "Must provide either subagent_type (static) or name+system_prompt (dynamic)"
         return None
 
     def execute(
-        self, description: str,
-        subagent_type: str | None = None,
-        name: str | None = None,
-        system_prompt: str | None = None,
+        self, name: str, system_prompt: str, description: str,
         tools: list[str] | None = None,
         max_risk: int | None = None,
     ) -> ToolResult:
-        from subagents import get_registry, get_runner, get_pool
+        from subagents import get_runner
         from subagents.events import PauseExecution
-        from subagents.spec import SubAgentSpec as Spec
+        from subagents.spec import SubAgentSpec
 
-        registry = get_registry()
         runner = get_runner()
-        pool = get_pool()
-
-        if runner is None or pool is None:
+        if runner is None:
             return ToolResult.fail(
                 "Sub-agent system not initialized. Call init_subagents() first."
             )
 
-        # 判断模式
-        if subagent_type:
-            try:
-                spec = registry.get(subagent_type)
-            except (KeyError, TypeError) as e:
-                return ToolResult.fail(str(e))
-        elif name and system_prompt:
-            spec = Spec(
-                name=name,
-                description="",
-                system_prompt=system_prompt,
-                tools=tools or ["grep", "glob", "read_file"],
-                max_risk=max_risk or 2,
-            )
-        else:
-            return ToolResult.fail(
-                "Must provide either subagent_type (static) "
-                "or name+system_prompt (dynamic)"
-            )
-
-        is_dynamic = not bool(subagent_type)
+        spec = SubAgentSpec(
+            name=name,
+            description="",
+            system_prompt=system_prompt,
+            tools=tools or ["grep", "glob", "read_file"],
+            max_risk=max_risk or 2,
+        )
 
         try:
             output = asyncio.run(runner.run(spec, description))
