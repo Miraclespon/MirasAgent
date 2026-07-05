@@ -3,7 +3,6 @@
 import json
 import time
 from dataclasses import asdict
-
 from task.models import Task, TaskType, TaskStatus, _validate_task_id
 from task.store import TASKS_DIR, _task_path, _is_task_file, load_task, save_task, _gen_id, _gen_group_id
 from task.graph import (
@@ -18,6 +17,7 @@ def create_task(
     task_type: TaskType = TaskType.GENERAL,
     blockedBy: list[str] | None = None,
     group_id: str | None = None,
+    subagent_type: str | None = None,
 ) -> Task:
     """Create a new task. Returns the Task with its generated ID."""
     blocked_by = blockedBy or []
@@ -32,10 +32,27 @@ def create_task(
         subject=subject, description=description,
         status=_initial_status(blocked_by),
         owner=None, blockedBy=blocked_by,
+        subagent_type=subagent_type,
         created_at=time.strftime("%Y-%m-%dT%H:%M:%S"),
     )
     save_task(task)
     return task
+
+
+def scan_for_task(subagent_type: str) -> Task | None:
+    """Find the first Ready task matching the given subagent_type.
+
+    Returns None if no matching task is ready.
+    A task is ready if its status is PENDING and all dependencies
+    are met (can_start returns True).
+    """
+    tasks = list_tasks()
+    for t in sorted(tasks, key=lambda t: t.id):
+        if (t.status == TaskStatus.PENDING
+                and t.subagent_type == subagent_type
+                and can_start(t.id)):
+            return t
+    return None
 
 
 def list_tasks() -> list[Task]:
