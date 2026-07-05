@@ -210,6 +210,10 @@ class UpdateTaskArgs(BaseModel):
         default=None,
         description="New dependency list (optional). Replaces current blockedBy entirely."
     )
+    subagent_type: str | None = Field(
+        default=None,
+        description="Sub-agent type to assign (optional). Set to delegate to a registered sub-agent."
+    )
 
 
 class UpdateTaskTool(BaseTool):
@@ -227,6 +231,7 @@ class UpdateTaskTool(BaseTool):
         subject: str | None = None,
         description: str | None = None,
         blockedBy: list[str] | None = None,
+        subagent_type: str | None = None,
     ) -> ToolResult:
         try:
             task = update_task(
@@ -234,6 +239,7 @@ class UpdateTaskTool(BaseTool):
                 subject=subject,
                 description=description,
                 blockedBy=blockedBy,
+                subagent_type=subagent_type,
             )
             return ToolResult.success(
                 f"Updated {task_id}: status={task.status.value}"

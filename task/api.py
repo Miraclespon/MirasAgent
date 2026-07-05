@@ -158,6 +158,7 @@ def update_task(
     subject: str | None = None,
     description: str | None = None,
     blockedBy: list[str] | None = None,
+    subagent_type: str | None = None,
 ) -> Task:
     """Update task fields. Only pending/blocked tasks can be modified."""
     _validate_task_id(task_id)
@@ -174,6 +175,8 @@ def update_task(
             raise ValueError(f"blockedBy={blockedBy} would create a dependency cycle")
         task.blockedBy = blockedBy
         task.status = _initial_status(blockedBy)
+    if subagent_type is not None:
+        task.subagent_type = subagent_type
 
     save_task(task)
     task.blocks = _compute_blocks(task_id)
