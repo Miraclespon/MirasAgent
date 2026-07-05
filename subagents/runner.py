@@ -75,6 +75,8 @@ class SubAgentRunner:
                     # ── 权限检查 ──
                     tool_risk = getattr(handler, "risk_level", 4)
                     if tool_risk > spec.max_risk:
+                        print(f"  \033[91m[sub:{spec.name}]\033[0m blocked: {block.name}"
+                              f"({str(dict(block.input))[:120]}) [L{tool_risk} > L{spec.max_risk}]")
                         from subagents.event_bus import get_bus
                         bus = get_bus()
                         state = SubAgentState(
