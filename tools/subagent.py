@@ -1,25 +1,23 @@
-"""Subagent tool — 动态创建临时子智能体，同步执行返回结果。
-
-静态注册的子智能体走任务板：
-  create_task(subagent_type="researcher", subject="...", description="...")
-  → pool idle loop 自动认领执行 → 下一轮任务板显示完成
-"""
-
-import asyncio
+"""Subagent tool — 异步委派任务给子智能体，支持静态注册表 AND 动态临时创建。"""
 
 from pydantic import BaseModel, Field
 from .base import BaseTool, ToolResult
 
 
 class SubagentArgs(BaseModel):
-    name: str = Field(
-        description="临时子智能体的名称"
+    # ── 静态模式：注册表里的子智能体 ──
+    subagent_type: str | None = Field(
+        default=None,
+        description="注册表里的子智能体名称，从 <available_subagents> 列表中选择。使用已注册的子智能体"
     )
-    system_prompt: str = Field(
-        description="临时子智能体的系统提示词"
+    # ── 动态模式：现场创建临时助手 ──
+    name: str | None = Field(
+        default=None,
+        description="动态创建：临时子智能体的名称"
     )
-    description: str = Field(
-        description="交给子智能体的任务描述"
+    system_prompt: str | None = Field(
+        default=None,
+        description="动态创建：临时子智能体的系统提示词"
     )
     tools: list[str] | None = Field(
         default=None,
@@ -29,87 +27,89 @@ class SubagentArgs(BaseModel):
         default=None,
         description="权限上限，默认 2"
     )
+    # ── 共用 ──
+    description: str = Field(
+        description="交给子智能体的任务描述"
+    )
 
 
 class SubagentTool(BaseTool):
-    """动态创建临时子智能体，同步执行并返回最终文本。
+    """委派任务给子智能体执行，返回最终结论。
 
-    用法：
-      subagent(name="tmp_searcher", system_prompt="你是搜索专家...",
-               description="搜索所有包含 TODO 的文件")
+    静态模式（已注册的子智能体）：
+      subagent(subagent_type="researcher", description="研究 GIL 历史")
 
-    注意：要用注册表里的静态子智能体，请通过任务板委派：
-      create_task(subagent_type="researcher", subject="...", description="...")
+    动态模式（现场创建）：
+      subagent(name="tmp", system_prompt="你是...",
+               description="做X")
     """
 
     name = "subagent"
     description = (
-        "动态创建临时子智能体执行一次性任务。"
-        "要委派任务给注册表里的静态子智能体，使用 "
-        "create_task(subagent_type=\"<name>\", ...) 通过任务板自动调度。"
+        "委派任务给子智能体执行。"
+        "静态：subagent(subagent_type=\"<name>\", description=\"...\") 使用已注册的助手。"
+        "动态：subagent(name=\"...\", system_prompt=\"...\", description=\"...\") 创建临时助手。"
     )
     args_schema = SubagentArgs
     risk_level: int = 2
     checkpointable: bool = True
 
     def validate_args(self, **kwargs) -> str | None:
+        subagent_type = kwargs.get("subagent_type", "").strip() if kwargs.get("subagent_type") else ""
         name = kwargs.get("name", "").strip() if kwargs.get("name") else ""
         system_prompt = kwargs.get("system_prompt", "").strip() if kwargs.get("system_prompt") else ""
         desc = kwargs.get("description", "").strip()
 
-        if not name:
-            return "name is required"
-        if not system_prompt:
-            return "system_prompt is required"
         if not desc:
-            return "description is required and must not be empty"
+            return "description is required"
         if len(desc) > 5000:
             return f"description too long ({len(desc)} chars, max 5000)"
+        if not subagent_type and not (name and system_prompt):
+            return "Must provide either subagent_type or name+system_prompt"
         return None
 
     def execute(
-        self, name: str, system_prompt: str, description: str,
+        self, description: str,
+        subagent_type: str | None = None,
+        name: str | None = None,
+        system_prompt: str | None = None,
         tools: list[str] | None = None,
         max_risk: int | None = None,
     ) -> ToolResult:
-        from subagents import get_runner
+        from subagents import get_registry, get_runner
         from subagents.events import PauseExecution
-        from subagents.spec import SubAgentSpec
+        from subagents.spec import SubAgentSpec as Spec
 
+        registry = get_registry()
         runner = get_runner()
+
         if runner is None:
             return ToolResult.fail(
-                "Sub-agent system not initialized. Call init_subagents() first."
+                "Sub-agent system not initialized."
             )
 
-        spec = SubAgentSpec(
-            name=name,
-            description="",
-            system_prompt=system_prompt,
-            tools=tools or ["grep", "glob", "read_file"],
-            max_risk=max_risk or 2,
+        if subagent_type:
+            try:
+                spec = registry.get(subagent_type)
+            except (KeyError, TypeError) as e:
+                return ToolResult.fail(str(e))
+        elif name and system_prompt:
+            spec = Spec(
+                name=name,
+                description="",
+                system_prompt=system_prompt,
+                tools=tools or ["grep", "glob", "read_file"],
+                max_risk=max_risk or 2,
+            )
+        else:
+            return ToolResult.fail(
+                "Must provide either subagent_type or name+system_prompt"
+            )
+
+        from subagents.dispatcher import dispatch
+
+        dispatch_id = dispatch(spec, description, runner)
+        return ToolResult.success(
+            f"Subagent '{spec.name}' dispatched as {dispatch_id}. "
+            f"Result will appear in <SubagentResult> at the start of the next turn."
         )
-
-        try:
-            output = asyncio.run(runner.run(spec, description))
-            return ToolResult.success(output)
-        except PauseExecution as pause:
-            from utils.utils import create_xml
-            lines = [
-                f"event_id: {pause.event_id}",
-                f"event_type: {pause.event_type}",
-                f"subagent: {spec.name}",
-                f"tool: {pause.payload.get('tool')}",
-                f"args: {pause.payload.get('args')}",
-                f"risk_level: L{pause.payload.get('risk_level')}",
-                f"max_risk: L{pause.payload.get('max_risk')}",
-            ]
-            paused_xml = create_xml("subagent_paused", lines=lines)
-            instruction = (
-                f"Call resolve_event(event_id=\"{pause.event_id}\", "
-                f"approved=True/False, reason=\"...\") "
-                f"to approve or deny this operation."
-            )
-            return ToolResult.success(f"{paused_xml}\n{instruction}")
-        except Exception as e:
-            return ToolResult.fail(f"Subagent error: {e}")

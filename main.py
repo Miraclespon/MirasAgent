@@ -123,6 +123,16 @@ def agent_loop(messages: list):
     compressor.on_trim(lambda msgs, _summary: _mem.writer.extract_and_write(msgs))
 
     while True:
+        # [subagent results] 收集后台子智能体完成的结果
+        from subagents.dispatcher import collect_results, pending_count
+        subagent_results = collect_results()
+        if subagent_results:
+            from utils.utils import create_xml
+            for sid, result_text in subagent_results.items():
+                messages.append({"role": "user",
+                                 "content": f"<SubagentResult id=\"{sid}\">\n{result_text}\n</SubagentResult>"})
+            print(f"  \033[95m[dispatch]\033[0m injected {len(subagent_results)} subagent result(s)")
+
         # [prompt] 获取系统 prompt
         inbox_lines = lead_handle_inbox(route_protocol=True)
         if inbox_lines:
