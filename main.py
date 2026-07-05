@@ -102,7 +102,7 @@ def agent_loop(messages: list):
                 description="编写和修改代码文件，实现具体功能",
                 system_prompt="你是程序员。根据需求编写高质量代码，输出代码和解释。",
                 tools=["bash", "write_file", "read_file"],
-                max_risk=2,
+                max_risk=3,
             ),
         ])
 

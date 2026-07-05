@@ -8,6 +8,7 @@ from config import client, MODEL
 from subagents.config import MAX_TURNS
 from subagents.spec import SubAgentSpec
 from subagents.events import SubAgentState
+from subagents.prompt import build_subagent_system_prompt
 
 
 class SubAgentRunner:
@@ -50,12 +51,14 @@ class SubAgentRunner:
 
         print(f"  \033[95m[sub:{spec.name}]\033[0m started: {task_description[:80]}...")
 
+        system_prompt = build_subagent_system_prompt(spec, tool_schemas)
+
         # ── astream 循环 ──
         for turn in range(self.max_turns):
             response = await asyncio.to_thread(
                 client.messages.create,
                 model=spec.model or MODEL,
-                system=spec.system_prompt,
+                system=system_prompt,
                 messages=messages,
                 tools=tool_schemas,
                 max_tokens=8000,
@@ -186,12 +189,13 @@ class SubAgentRunner:
         }]})
 
         # 继续循环
+        system_prompt = build_subagent_system_prompt(spec, tool_schemas)
         remaining = self.max_turns - state.turns_used
         for _turn in range(remaining):
             response = await asyncio.to_thread(
                 client.messages.create,
                 model=spec.model or MODEL,
-                system=spec.system_prompt,
+                system=system_prompt,
                 messages=messages,
                 tools=tool_schemas,
                 max_tokens=8000,
