@@ -282,7 +282,23 @@ class SubAgentRunner:
                             pending_block_tool=block.name,
                             pending_block_args=dict(block.input),
                             turns_used=state.turns_used + _turn + 1,
+                            run_id=state.run_id,
+                            messages_json=_json.dumps(messages, default=str),
                         )
+                        ckpt.save(RunState(
+                            run_id=state.run_id,
+                            spec_name=spec.name,
+                            task_description="(resumed)",
+                            messages_json=_json.dumps(messages, default=str),
+                            turns_used=state.turns_used + _turn + 1,
+                            tool_calls_done=list(tool_calls_done),
+                            pending_block={
+                                "tool": block.name,
+                                "args": dict(block.input),
+                                "risk_level": tool_risk,
+                                "max_risk": spec.max_risk,
+                            },
+                        ))
                         raise bus.emit("permission_required", {
                             "tool": block.name,
                             "args": dict(block.input),
