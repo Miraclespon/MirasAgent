@@ -64,11 +64,7 @@ COT_EXTRACTION_SYSTEM_PROMPT = """You are a memory curator. Your task is to extr
 ## Reasoning Process
 Reason step by step inside <thinking> tags before producing output:
 
-1. Event summarization: What happened in this conversation? Merge multiple turns about the same event into one.
-2. Category matching: Which of the four memory types (user / feedback / project / reference) does each event belong to?
-3. Value judgment: "Will this information still be useful three months from now?"
-   - Pure operational requests, small talk, temporary file lookups, unresolved errors → skip
-4. Evidence check: Is every claim grounded in the conversation? (Prevent fabrication and speculation)
+{reasoning_steps}
 
 ## Output Format
 Output <thinking> first, then <output>. Keep them strictly separate.

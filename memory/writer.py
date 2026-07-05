@@ -46,10 +46,15 @@ class MemoryWriter:
         self._cache_lock = threading.Lock()
         self._md5_cache: dict[str, set[str]] = {}
         self._llm_call: Callable[[str], str] | None = None
+        self._evaluator_llm_call: Callable[[str], str] | None = None
 
     def set_llm(self, llm_callable: Callable[[str], str]) -> None:
         """注入 LLM 调用函数。llm_callable(prompt: str) -> str"""
         self._llm_call = llm_callable
+
+    def set_evaluator_llm(self, llm_callable: Callable[[str], str]) -> None:
+        """注入 Evaluator 专用 LLM 调用函数（可选，不设则复用 _llm_call）。"""
+        self._evaluator_llm_call = llm_callable
 
     def _next_id(self) -> str:
         with self._id_lock:
@@ -111,14 +116,15 @@ class MemoryWriter:
 
         from prompt.memory_prompts import EVALUATOR_SYSTEM_PROMPT
 
-        if not items or not self._llm_call:
+        evaluator_llm = self._evaluator_llm_call or self._llm_call
+        if not items or not evaluator_llm:
             return items
 
         payload = _json.dumps(items, ensure_ascii=False, indent=2)
         prompt = EVALUATOR_SYSTEM_PROMPT + "\n\n" + payload
 
         try:
-            raw = self._llm_call(prompt).strip()
+            raw = evaluator_llm(prompt).strip()
             parsed = self._parse_cot_output(raw)
         except Exception:
             return items
@@ -253,7 +259,13 @@ class MemoryWriter:
             return WriteResult()
 
         # ── 1. Build prompt (CoT or original) ──
-        system = COT_EXTRACTION_SYSTEM_PROMPT if self.config.use_cot_extraction else EXTRACTION_SYSTEM_PROMPT
+        if self.config.use_cot_extraction:
+            steps_text = "\n".join(
+                f"{i+1}. {step}" for i, step in enumerate(self.config.cot_steps)
+            )
+            system = COT_EXTRACTION_SYSTEM_PROMPT.format(reasoning_steps=steps_text)
+        else:
+            system = EXTRACTION_SYSTEM_PROMPT
 
         try:
             dialogue = _json.dumps(messages, ensure_ascii=False, indent=2)
