@@ -31,6 +31,7 @@ class Task:
     owner: str | None
     blockedBy: list[str]
     created_at: str
+    subagent_type: str | None = None  # 由哪种子智能体执行，None=主智能体手动执行
     blocks: list[str] = field(default_factory=list)  # computed, never persisted
 
 
