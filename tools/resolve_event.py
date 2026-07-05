@@ -51,13 +51,36 @@ class ResolveEventTool(BaseTool):
     def execute(self, event_id: str, approved: bool,
                 reason: str = "") -> ToolResult:
         from subagents.event_bus import get_bus
+        from subagents.events import SubAgentState
         from subagents import get_runner
 
         bus = get_bus()
+        state = None
         try:
             state = bus.resolve(event_id)
-        except KeyError as e:
-            return ToolResult.fail(str(e))
+        except KeyError:
+            pass
+
+        # 内存中没有 → 从 checkpoint JSON 磁盘恢复
+        if state is None:
+            from subagents.checkpoint import get_checkpoint_manager
+            run_state = get_checkpoint_manager().resolve_from_checkpoint(event_id)
+            if run_state is None:
+                return ToolResult.fail(
+                    f"Event '{event_id}' not found in memory or checkpoints."
+                )
+            import json as _json
+            state = SubAgentState(
+                messages=_json.loads(run_state.messages_json),
+                spec_name=run_state.spec_name,
+                pending_block_id=run_state.pending_block.get("tool", ""),
+                pending_block_tool=run_state.pending_block.get("tool", ""),
+                pending_block_args=run_state.pending_block.get("args", {}),
+                turns_used=run_state.turns_used,
+                event_id=event_id,
+                run_id=run_state.run_id,
+                messages_json=run_state.messages_json,
+            )
 
         runner = get_runner()
         if runner is None:

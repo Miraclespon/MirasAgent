@@ -93,8 +93,10 @@ class SubAgentRunner:
                     if tool_risk > spec.max_risk:
                         print(f"  \033[91m[sub:{spec.name}]\033[0m blocked: {block.name}"
                               f"({str(dict(block.input))[:120]}) [L{tool_risk} > L{spec.max_risk}]")
-                        from subagents.event_bus import get_bus
+                        from subagents.event_bus import get_bus, EventBus
                         bus = get_bus()
+                        # 预生成 event_id，确保 checkpoint 和 bus 用同一个 ID
+                        event_id = f"evt_{uuid.uuid4().hex[:8]}"
                         # 保存当前的Agent状态
                         state = SubAgentState(
                             messages=list(messages),
@@ -105,6 +107,7 @@ class SubAgentRunner:
                             turns_used=turn,
                             run_id=run_id,
                             messages_json=_json.dumps(messages, default=str),
+                            event_id=event_id,
                         )
                         ckpt.save(RunState(
                             run_id=run_id,
@@ -114,19 +117,21 @@ class SubAgentRunner:
                             turns_used=turn,
                             tool_calls_done=list(tool_calls_done),
                             pending_block={
+                                "event_id": event_id,
                                 "tool": block.name,
                                 "args": dict(block.input),
                                 "risk_level": tool_risk,
                                 "max_risk": spec.max_risk,
                             },
                         ))
-                        # 发送权限请求
-                        raise bus.emit("permission_required", {
+                        # 发送权限请求（用预生成的 event_id，不再由 bus 内部生成）
+                        state = bus.emit_with_id(event_id, "permission_required", {
                             "tool": block.name,
                             "args": dict(block.input),
                             "risk_level": tool_risk,
                             "max_risk": spec.max_risk,
                         }, state)
+                        raise state
 
                     print(f"  \033[90m[sub:{spec.name}]\033[0m {block.name}({str(dict(block.input))[:80]})")
                     try:
@@ -184,6 +189,7 @@ class SubAgentRunner:
         - approved=False: 注入拒绝消息，子智能体继续推理
         """
         import json as _json
+        import uuid
 
         from subagents.checkpoint import get_checkpoint_manager
 
@@ -275,6 +281,7 @@ class SubAgentRunner:
                     if tool_risk > spec.max_risk:
                         from subagents.event_bus import get_bus
                         bus = get_bus()
+                        event_id = f"evt_{uuid.uuid4().hex[:8]}"
                         next_state = SubAgentState(
                             messages=list(messages),
                             spec_name=spec.name,
@@ -284,6 +291,7 @@ class SubAgentRunner:
                             turns_used=state.turns_used + _turn + 1,
                             run_id=state.run_id,
                             messages_json=_json.dumps(messages, default=str),
+                            event_id=event_id,
                         )
                         ckpt.save(RunState(
                             run_id=state.run_id,
@@ -293,18 +301,20 @@ class SubAgentRunner:
                             turns_used=state.turns_used + _turn + 1,
                             tool_calls_done=list(tool_calls_done),
                             pending_block={
+                                "event_id": event_id,
                                 "tool": block.name,
                                 "args": dict(block.input),
                                 "risk_level": tool_risk,
                                 "max_risk": spec.max_risk,
                             },
                         ))
-                        raise bus.emit("permission_required", {
+                        state = bus.emit_with_id(event_id, "permission_required", {
                             "tool": block.name,
                             "args": dict(block.input),
                             "risk_level": tool_risk,
                             "max_risk": spec.max_risk,
                         }, next_state)
+                        raise state
 
                     try:
                         result = handler.execute(**block.input)

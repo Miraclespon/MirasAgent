@@ -57,6 +57,18 @@ class CheckpointManager:
         except Exception:
             pass
 
+    def resolve_from_checkpoint(self, event_id: str) -> RunState | None:
+        """按 event_id 在 pending_block 中搜索快照——供内存丢失后磁盘恢复。"""
+        for f in self._dir.glob("sub_*.json"):
+            try:
+                data = _json.loads(f.read_text(encoding="utf-8"))
+                pb = data.get("pending_block")
+                if pb and pb.get("event_id") == event_id:
+                    return RunState(**data)
+            except Exception:
+                pass
+        return None
+
     def list_pending(self) -> list[RunState]:
         """列出所有 pending_block 不为空的快照——供崩溃恢复。"""
         result: list[RunState] = []

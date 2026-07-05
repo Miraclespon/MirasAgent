@@ -24,6 +24,13 @@ class EventBus:
         self._pending[event_id] = state
         return PauseExecution(event_id, event_type, payload, state)
 
+    def emit_with_id(self, event_id: str, event_type: str, payload: dict,
+                     state: SubAgentState) -> PauseExecution:
+        """使用预生成的 event_id 触发事件（确保 checkpoint 和 bus 用同一 ID）。"""
+        state.event_id = event_id
+        self._pending[event_id] = state
+        return PauseExecution(event_id, event_type, payload, state)
+
     def resolve(self, event_id: str) -> SubAgentState:
         """取出暂停状态。裁决后调用，状态取出即删除。"""
         state = self._pending.pop(event_id, None)
