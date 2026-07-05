@@ -11,7 +11,9 @@ from subagents.runner import SubAgentRunner
 from subagents.events import PauseExecution
 
 # 全局状态
+# key: dispatch_id,  value: thread
 _running: dict[str, threading.Thread] = {}
+# key: dispatch_id,  value: subagent_result
 _done: dict[str, str] = {}
 _lock = threading.Lock()
 
@@ -23,9 +25,12 @@ def dispatch(spec: SubAgentSpec, description: str,
 
     def _run():
         try:
-            output = asyncio.run(runner.run(spec, description))
+            # 调用 SubAgent 的 run() 进行Loop循环
+            output = asyncio.run(runner.run(spec, description, run_id=dispatch_id))
             with _lock:
                 _done[dispatch_id] = output
+                from subagents.checkpoint import get_checkpoint_manager
+                get_checkpoint_manager().delete(dispatch_id)
         except PauseExecution as pause:
             from utils.utils import create_xml
             lines = [
@@ -44,10 +49,13 @@ def dispatch(spec: SubAgentSpec, description: str,
                 f"to approve or deny this operation."
             )
             with _lock:
+                # 作为一条“伪完成消息”存入_done中，之后主Agent会通过collect_results查到这个消息
                 _done[dispatch_id] = f"{paused_xml}\n{instruction}"
         except Exception as e:
             with _lock:
                 _done[dispatch_id] = f"Subagent error: {e}"
+                from subagents.checkpoint import get_checkpoint_manager
+                get_checkpoint_manager().delete(dispatch_id)
         finally:
             with _lock:
                 _running.pop(dispatch_id, None)
