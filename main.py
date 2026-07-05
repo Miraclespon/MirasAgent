@@ -1,5 +1,6 @@
 from config import client, MODEL, VERBOSE_STARTUP
 from compact.config import MAX_REACTIVE_RETRIES
+from subagents import SubAgentSpec
 from tools import TOOLS, ToolManager
 from hooks import hooks_registry, load_defaults, Event
 from prompt import get_system_prompt, set_memory_retriever
@@ -52,7 +53,8 @@ def _with_cache_messages(messages: list[dict], uncached_tail: int = 2) -> list[d
         msg["content"] = [{"type": "text", "text": content,
                            "cache_control": {"type": "ephemeral"}}]
     elif isinstance(content, list) and content:
-        msg["content"] = list(content)
+        msg["content"] = [b.model_dump() if hasattr(b, "model_dump") else b
+                          for b in content]
         msg["content"][-1] = {**msg["content"][-1],
                               "cache_control": {"type": "ephemeral"}}
     result = list(messages)
@@ -87,7 +89,23 @@ def agent_loop(messages: list):
 
         _log("正在初始化子智能体系统...")
         from subagents import init_subagents
-        init_subagents([])
+        init_subagents([
+            SubAgentSpec(
+                name="researcher",
+                description="研究技术概念，搜索和整理信息，输出结构化摘要",
+                system_prompt="你是技术研究员。用搜索和分析能力研究给定主题，输出简洁摘要。",
+                tools=["grep", "glob", "read_file"],
+                max_risk=2,
+            ),
+            SubAgentSpec(
+                name="coder",
+                description="编写和修改代码文件，实现具体功能",
+                system_prompt="你是程序员。根据需求编写高质量代码，输出代码和解释。",
+                tools=["bash", "write_file", "read_file"],
+                max_risk=2,
+            ),
+        ])
+
 
         _log("启动完成")
         _memory_init_done = True
@@ -289,7 +307,7 @@ def agent_loop(messages: list):
 
 
 if __name__ == "__main__":
-    print("Enter a question, press Enter to send. Type q to quit.\n")
+    print("Enter a question (empty line to send). Type q to quit.\n")
     history = []
     while True:
         try:
@@ -298,6 +316,15 @@ if __name__ == "__main__":
             break
         if query.strip().lower() in ("q", "exit", ""):
             break
+        # 检测粘贴的多行输入：stdin 还有缓冲数据则全部读取
+        import sys
+        try:
+            import msvcrt
+            if msvcrt.kbhit():
+                remaining = sys.stdin.read()
+                query = query + remaining.rstrip("\n")
+        except ImportError:
+            pass
 
         # ── CLI commands ──
         cmd_result = _cmd_handle(query, history)
@@ -309,7 +336,7 @@ if __name__ == "__main__":
         agent_loop(history)
         for block in history[-1]["content"]:
             if getattr(block, "type", None) == "text":
-                print(block.text)
+                print(f"\033[36m[main]\033[0m {block.text}")
         # 检查收件箱：路由协议消息，注入摘要到 history
         inbox_lines = lead_handle_inbox(route_protocol=True)
         print(f"  \033[35m[main] lead_handle_inbox returned {len(inbox_lines)} lines\033[0m")

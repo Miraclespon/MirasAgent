@@ -48,6 +48,8 @@ class SubAgentRunner:
 
         messages: list[dict] = [{"role": "user", "content": task_description}]
 
+        print(f"  \033[95m[sub:{spec.name}]\033[0m started: {task_description[:80]}...")
+
         # ── astream 循环 ──
         for turn in range(self.max_turns):
             response = await asyncio.to_thread(
@@ -90,6 +92,7 @@ class SubAgentRunner:
                             "max_risk": spec.max_risk,
                         }, state)
 
+                    print(f"  \033[90m[sub:{spec.name}]\033[0m {block.name}({str(dict(block.input))[:80]})")
                     try:
                         result = handler.execute(**block.input)
                         output = str(result.result)
