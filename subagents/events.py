@@ -36,3 +36,5 @@ class SubAgentState:
     pending_block_args: dict          # 工具参数
     turns_used: int = 0               # 已消耗轮次
     event_id: str = ""                # 由 EventBus.emit() 回填
+    run_id: str = ""                  # 关联的 dispatch_id
+    messages_json: str = ""           # messages 的 JSON 序列化，emit() 前由 runner 填充
