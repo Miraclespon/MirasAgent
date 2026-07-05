@@ -87,6 +87,84 @@ class MemoryWriter:
             n += 1
         return f"{slug}_{n}"
 
+    def _parse_cot_output(self, raw: str) -> list[dict]:
+        """Extract JSON array from CoT response. Handles both <output> tags and raw JSON."""
+        import json as _json
+
+        # Try <output> tag first
+        if "<output>" in raw and "</output>" in raw:
+            start = raw.index("<output>") + len("<output>")
+            end = raw.index("</output>")
+            raw = raw[start:end].strip()
+
+        if raw.startswith("```"):
+            raw = raw.split("\n", 1)[1]
+            if raw.endswith("```"):
+                raw = raw[:-3]
+        raw = raw.strip()
+
+        return _json.loads(raw)
+
+    def _evaluator_filter(self, items: list[dict]) -> list[dict]:
+        """Second LLM pass: filter low-quality memories. Returns intersection."""
+        import json as _json
+
+        from prompt.memory_prompts import EVALUATOR_SYSTEM_PROMPT
+
+        if not items or not self._llm_call:
+            return items
+
+        payload = _json.dumps(items, ensure_ascii=False, indent=2)
+        prompt = EVALUATOR_SYSTEM_PROMPT + "\n\n" + payload
+
+        try:
+            raw = self._llm_call(prompt).strip()
+            parsed = self._parse_cot_output(raw)
+        except Exception:
+            return items
+
+        if not isinstance(parsed, dict):
+            return items
+
+        pass_names = set(parsed.get("pass", []))
+        rejected = parsed.get("reject", [])
+        if rejected:
+            from common.log import logger
+            logger.debug(
+                f"[MemoryWriter] Evaluator 筛掉 {len(rejected)} 条: "
+                + ", ".join(r.get("name", "?") for r in rejected)
+            )
+
+        return [it for it in items if it.get("name") in pass_names]
+
+    def _vector_dedup(self, item: ExtractedItem) -> bool:
+        """Check if a near-duplicate exists in the same category's Chroma collection.
+
+        Returns True if duplicate found (should be skipped), False otherwise.
+        """
+        type_str = item.type.value
+        collection = self.collections.get(type_str)
+        if collection is None:
+            return False
+
+        try:
+            emb = self.embedder.encode_single(item.body)
+            result = collection.query(emb, n_results=self.config.vector_dedup_top_k)
+        except Exception:
+            return False
+
+        ids = result.ids or []
+        if not ids:
+            return False
+
+        distances = result.distances or []
+        for dist in distances:
+            similarity = 1.0 - dist
+            if similarity >= self.config.vector_dedup_similarity_threshold:
+                return True
+
+        return False
+
     def write(self, items: list[ExtractedItem]) -> WriteResult:
         with self.rwlock.write_lock(timeout=30.0):
             return self._write_unsafe(items)
@@ -107,10 +185,15 @@ class MemoryWriter:
                 result.skipped_duplicate += 1
                 continue
 
-            # 3. slug 冲突 → 追加序号
+            # 3. 向量去重
+            if self.config.use_vector_dedup and self._vector_dedup(item):
+                result.skipped_duplicate += 1
+                continue
+
+            # 4. slug 冲突 → 追加序号
             slug = self._resolve_slug(item)
 
-            # 4. 写 .md 文件
+            # 5. 写 .md 文件
             now = datetime.now()
             time_str = f"{now.year}年{now.month}月{now.day}号"
             timestamp = time.time()
@@ -119,10 +202,10 @@ class MemoryWriter:
                 time_str=time_str, timestamp=timestamp,
             )
 
-            # 5. 生成 embedding
+            # 6. 生成 embedding
             embedding = self.embedder.encode_single(item.body)
 
-            # 6. 写入向量库（id 线程安全）
+            # 7. 写入向量库（id 线程安全）
             vid = self._next_id()
             metadata: Metadata = {
                 "name": item.name,
@@ -138,7 +221,7 @@ class MemoryWriter:
                     documents=[item.body], metadatas=[metadata],
                 )
 
-            # 7. 更新 MEMORY.md
+            # 8. 更新 MEMORY.md
             update_memory_index(type_str, {
                 "file": file_path,
                 "description": item.description,
@@ -157,38 +240,45 @@ class MemoryWriter:
         """完整的 提取→写入 管道。
 
         对即将丢弃的消息调 LLM 做按事件提取，解析 JSON 后走 write() 管道写入。
-        提取失败不影响主流程，返回空 WriteResult。
+        支持 CoT 推理链、Evaluator 二次校验、向量去重（通过 config 开关控制）。
         """
         import json as _json
 
         from prompt.memory_prompts import (
-            EXTRACTION_SYSTEM_PROMPT, EXTRACTION_USER_TEMPLATE,
+            EXTRACTION_SYSTEM_PROMPT, COT_EXTRACTION_SYSTEM_PROMPT,
+            EXTRACTION_USER_TEMPLATE,
         )
 
         if not self._llm_call:
             return WriteResult()
 
+        # ── 1. Build prompt (CoT or original) ──
+        system = COT_EXTRACTION_SYSTEM_PROMPT if self.config.use_cot_extraction else EXTRACTION_SYSTEM_PROMPT
+
         try:
             dialogue = _json.dumps(messages, ensure_ascii=False, indent=2)
-            prompt = EXTRACTION_USER_TEMPLATE.format(
+            user_prompt = EXTRACTION_USER_TEMPLATE.format(
                 existing_memories=existing_memories,
                 messages=dialogue,
             )
-            full = EXTRACTION_SYSTEM_PROMPT + "\n\n" + prompt
+            full = system + "\n\n" + user_prompt
             raw = self._llm_call(full).strip()
-
-            if raw.startswith("```"):
-                raw = raw.split("\n", 1)[1]
-                if raw.endswith("```"):
-                    raw = raw[:-3]
-            raw = raw.strip()
-
-            items = _json.loads(raw)
         except Exception:
             return WriteResult()
 
+        # ── 2. Parse raw items from LLM response ──
+        try:
+            raw_items = self._parse_cot_output(raw)
+        except Exception:
+            return WriteResult()
+
+        # ── 3. Evaluator filter (if enabled) ──
+        if self.config.use_evaluator and raw_items:
+            raw_items = self._evaluator_filter(raw_items)
+
+        # ── 4. Convert to ExtractedItem list ──
         extracted = []
-        for item in items:
+        for item in raw_items:
             try:
                 mt = MemoryType(item["type"])
             except (KeyError, ValueError):
@@ -201,4 +291,8 @@ class MemoryWriter:
                 why=item.get("why", ""),
             ))
 
-        return self.write(extracted) if extracted else WriteResult()
+        if not extracted:
+            return WriteResult()
+
+        # ── 5. Write (MD5 dedup + vector dedup + file write inside _write_unsafe) ──
+        return self.write(extracted)
