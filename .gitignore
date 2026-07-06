@@ -5,6 +5,9 @@ __pycache__/
 # IDE
 .idea/
 
+# testing
+test/
+
 # 环境变量
 .env
 
