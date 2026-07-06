@@ -35,5 +35,5 @@ __pycache__/
 # brainstorm 工作区
 .superpowers/
 
-# 技能文件（用户自定义）
-.skills/
+# 技能索引
+.skills_index/
