@@ -24,6 +24,8 @@ from .load_skill import LoadSkillTool
 from .compact import CompactTool
 from .subagent import SubagentTool
 from .resolve_event import ResolveEventTool
+from .connect_mcp import ConnectMcpTool
+from .disconnect_mcp import DisconnectMcpTool
 from .task import (
     CreateTaskTool, ListTasksTool, GetTaskTool, ClaimTaskTool, CompleteTaskTool,
     ReleaseTaskTool, UpdateTaskTool, DeleteTaskTool,
@@ -46,6 +48,7 @@ __all__ = [
     "SendMessageTool", "ReleaseRequestTool", "ReviewPlanTool",
     "SubmitPlanTool", "SubmitResultTool",
     "RollbackTool", "ShowAuditTool",
+    "ConnectMcpTool", "DisconnectMcpTool",
     "TOOLS", "TOOL_HANDLERS",
 ]
 
