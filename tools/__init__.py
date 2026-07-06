@@ -57,6 +57,10 @@ def _build_compat() -> tuple[list[dict], dict[str, BaseTool]]:
     """Initialize ToolManager and build backward-compatible TOOLS / TOOL_HANDLERS."""
     mgr = ToolManager()
     mgr._auto_discover()
+    # 初始化 MCP 工具注册表
+    from tools.mcp.registry import get_mcp_registry
+    mcp_registry = get_mcp_registry()
+    mgr.set_mcp_registry(mcp_registry)
     tools = mgr.get_all_schemas()
     handlers = mgr.get_all_handlers()
     return tools, handlers
