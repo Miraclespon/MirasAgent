@@ -8,15 +8,7 @@ RiskRule = namedtuple("RiskRule", ["tools", "condition", "delta", "reason"])
 RISK_RULES: list[RiskRule] = [
     # ═══ 升级规则 ═══
 
-    # 1. 作用域逃逸 — 所有工具
-    RiskRule(
-        tools=["*"],
-        condition=lambda tool_name, args: _check_escape(tool_name, args),
-        delta=+1,
-        reason="作用域逃逸",
-    ),
-
-    # 2. 危险命令 — bash
+    # 1. 危险命令 — bash
     RiskRule(
         tools=["bash"],
         condition=lambda tool_name, args: _match_any(args.get("command", ""), [
@@ -140,4 +132,9 @@ def resolve_risk(tool_name: str, base_level: int, args: dict) -> int:
                     level += rule.delta
             except Exception:
                 pass  # 规则条件异常时跳过该规则，不改变等级
+
+    # 作用域逃逸：访问工作区外文件 → 不低于 L3（需确认）
+    if _check_escape(tool_name, args):
+        level = max(level, 3)
+
     return max(1, min(4, level))

@@ -31,6 +31,7 @@ McpToolRegistry  ←── 多连接聚合，命名空间管理
 3. **McpToolWrapper(BaseTool)** — 单个 MCP 工具的代理，兼容现有 BaseTool 接口
 
 **新增工具：**
+
 - `connect_mcp` — 连接 MCP Server，发现工具，注册
 - `disconnect_mcp` — 断开连接，清理工具
 
@@ -65,11 +66,12 @@ class McpTransport(ABC):
     @abstractmethod
     def close(self) -> None: ...
 
+# 本地 MCP Server（CLI 工具）
 class StdioTransport(McpTransport):
     """启动子进程，stdin/stdout JSON-RPC 通信。"""
     def __init__(self, command: str, args: list[str]):
         self._process = subprocess.Popen(...)
-
+# 远程 MCP Server
 class HttpTransport(McpTransport):
     """Streamable HTTP（POST + SSE 响应）。"""
     def __init__(self, url: str, headers: dict = None):
@@ -189,17 +191,93 @@ class DisconnectMcpArgs(BaseModel):
 3. 注册到 McpToolRegistry
 4. agent_loop 中更新 tool_schemas（去缓存，类似 s19 的模式）
 
-## 五、涉及文件
+## 流程
 
-| 文件 | 动作 | 职责 |
-|------|------|------|
-| `tools/mcp/__init__.py` | 新建 | 模块入口 |
-| `tools/mcp/transport.py` | 新建 | McpTransport 抽象 + StdioTransport + HttpTransport |
-| `tools/mcp/client.py` | 新建 | McpClient + JSON-RPC 通信 |
-| `tools/mcp/types.py` | 新建 | McpToolDef dataclass |
-| `tools/mcp/registry.py` | 新建 | McpToolRegistry |
-| `tools/mcp/wrapper.py` | 新建 | McpToolWrapper(BaseTool) |
-| `tools/connect_mcp.py` | 新建 | ConnectMcp tool |
-| `tools/disconnect_mcp.py` | 新建 | DisconnectMcp tool |
-| `tools/manager.py` | 修改 | 新增 `set_mcp_registry` + MCP 工具查找 |
-| `main.py` | 修改 | 初始化 McpToolRegistry，注入 ToolManager |
+### 连接阶段
+
+```
+用户: "连接 GitHub MCP server"
+
+  agent_loop:
+    LLM → connect_mcp(name="github", transport="stdio",
+                      command="npx", args=["-y", "@modelcontextprotocol/server-github"])
+      │
+      ▼
+    ConnectMcpTool.execute()
+      │
+      ├─ StdioTransport("npx", ["-y", ...]).connect()
+      │    └─ subprocess.Popen(stdin=PIPE, stdout=PIPE)  ← 启动子进程
+      │
+      ├─ McpClient("github", transport).connect()
+      │    │
+      │    ├─ send JSON-RPC → {"method": "initialize", ...}
+      │    │     │ 子进程 stdin 写入 → stdout 读出 {"result": {...}}
+      │    │     └─ protocol version 协商完成
+      │    │
+      │    ├─ send JSON-RPC → {"method": "tools/list", ...}
+      │    │     │ 子进程返回工具列表
+      │    │     └─ 遍历每个 tool:
+      │    │          name="create_issue"
+      │    │          description=...
+      │    │          inputSchema={...}
+      │    │          normalized_name → "mcp__github__create_issue"
+      │    │
+      │    └─ self.tools["create_issue"] = McpToolDef(...)
+      │
+      ├─ McpToolRegistry.connect(name, transport)
+      │    │
+      │    ├─ McpToolWrapper(tool_def, client)  ← 为每个工具创建 wrapper
+      │    │    ├─ name = "mcp__github__create_issue"
+      │    │    ├─ args_schema = create_model("McpArgs", query=str, ...)
+      │    │    └─ risk_level = infer_risk() → 3（含 "create"）
+      │    │
+      │    └─ self._wrappers["mcp__github__create_issue"] = wrapper
+      │
+      └─ return "Connected. Discovered 3 tools: ..."
+```
+
+### 调用阶段
+
+```
+用户: "帮我在 GitHub 上创建一个 issue"
+
+  agent_loop:
+    LLM 在 tool_schemas 中看到 "mcp__github__create_issue"
+    LLM → mcp__github__create_issue(title="...", body="...")
+      │
+      ▼
+    ToolManager.create_tool("mcp__github__create_issue")
+      │  ┌─ tool_classes 中找不到（不是内置工具）
+      │  └─ _mcp_registry.get_tool("mcp__github__create_issue")
+      │        └─ _wrappers["mcp__github__create_issue"] → McpToolWrapper
+      │
+      ▼
+    McpToolWrapper.execute(title="...", body="...")
+      │
+      ├─ self._client.call_tool("create_issue", {"title": ..., "body": ...})
+      │    │
+      │    └─ send JSON-RPC → {"method": "tools/call",
+      │                        "params": {"name": "create_issue",
+      │                                   "arguments": {...}}}
+      │         │
+      │         ▼ 子进程 stdin 写入
+      │         stdout 读出 → {"result": {"content": [{"text": "Issue #42 created"}]}}
+      │
+      └─ return ToolResult.success("Issue #42 created")
+```
+
+### 断开阶段
+
+```
+用户: "断开 GitHub"
+
+  LLM → disconnect_mcp(name="github")
+    │
+    ├─ registry.disconnect("github")
+    │    ├─ self._clients.pop("github") → McpClient
+    │    ├─ 遍历 _wrappers，删除所有 _client == 该 client 的 wrapper
+    │    └─ client.disconnect()
+    │         └─ transport.close() → 子进程 SIGTERM → SIGKILL
+    │
+    └─ return "Disconnected. Removed 3 tools."
+```

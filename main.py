@@ -102,7 +102,7 @@ def agent_loop(messages: list):
                 description="编写和修改代码文件，实现具体功能",
                 system_prompt="你是程序员。根据需求编写高质量代码，输出代码和解释。",
                 tools=["bash", "write_file", "read_file"],
-                max_risk=3,
+                max_risk=2,
             ),
         ])
 
@@ -129,6 +129,7 @@ def agent_loop(messages: list):
         if subagent_results:
             from utils.utils import create_xml
             for sid, result_text in subagent_results.items():
+                # 将子智能体的结果插入到用户输入中
                 messages.append({"role": "user",
                                  "content": f"<SubagentResult id=\"{sid}\">\n{result_text}\n</SubagentResult>"})
             print(f"  \033[95m[dispatch]\033[0m injected {len(subagent_results)} subagent result(s)")

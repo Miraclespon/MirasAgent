@@ -198,20 +198,24 @@ reference_collection   ← 只存 reference 类 embedding
 
 代码收到 `"无"` / `"None"` 时直接跳过，不写入任何文件。防止闲聊污染日级记忆库。
 
-### 3.4 记忆去重（MD5）
+### 3.4 记忆去重
 
-每条新记忆在写入文件前，计算内容 MD5，**与同类别下**已有记忆的 MD5 集合比对：
+1. 先通过MD5进行文本去重
 
-```
-content_hash = md5(content).hexdigest()[:12]
-if content_hash in category_written_hashes[type]:
-    return   # 跳过，已写过
-category_written_hashes[type].add(content_hash)
-```
+   每条新记忆在写入文件前，计算内容 MD5，**与同类别下**已有记忆的 MD5 集合比对：
 
-这不是替代 LLM 蒸馏，而是减少蒸馏负担——逐字重复在写入前就拦掉，真正需要语义合并的只是"表述不同但意思相同"的少数情况。
+   ```
+   content_hash = md5(content).hexdigest()[:12]
+   if content_hash in category_written_hashes[type]:
+       return   # 跳过，已写过
+   category_written_hashes[type].add(content_hash)
+   ```
 
-> MD5 去重是临时方案，只能拦截逐字重复，无法识别语义相近但措辞不同的内容（如"用 FastAPI"和"后端框架是 FastAPI"）。语义合并由蒸馏阶段兜底，更精确的近义检测留待后续探索。
+   这不是替代 LLM 蒸馏，而是减少蒸馏负担——逐字重复在写入前就拦掉，真正需要语义合并的只是"表述不同但意思相同"的少数情况。
+
+2. 再用检索召回的方式，进行语义检索查询
+
+   用Query与Chroma现有的记忆进行相似度查询，如果大于某一阈值，那就剔除。
 
 ### 3.5 写入文件
 
@@ -430,27 +434,35 @@ $$
 
 输出：JSON 数组 `[{type, name, description, body, why}]`，无事返回 `[]`。
 
-#### 7.1.1 结构
+#### 1、CoT思维链
+
+> 分为三个阶段：```Plan → Execute → Verify```
+
+#### 2、用 XML 标签隔离推理和输出
 
 ```
-[system]
-  角色：记忆管理员，从对话中提取值得长期记住的信息
-  四类定义 + 正例（哪些应该提取）
-  反面示例（哪些不该提取）
-
-[end system]
-
-[user]
-  现有记忆列表（供去重参考）
-  即将丢弃的对话内容
-[end user]
+<thinking>
+事件1: ...
+分类判断: ...
+价值判断: ...
+自检: ...
+</thinking>
+<output>
+[{...}]
+</output>
 ```
 
-#### 7.1.2 角色定义
+#### 3、Zero-shot
 
-一句话：你是记忆管理员，任务是从即将丢弃的对话中提取值得长期记住的信息。
+> - 四类定义有正例/反例（现有内容）
+> - 但 `<thinking>` 推理链是零示例的 — 模型从没见过一个完整的"事件概括→分类匹配→价值判断→依据检查→输出"长什么样
 
-核心约束：**只提取三个月后仍有价值的信息**。
+对于我们的提取场景（四类简单 schema），zero-shot CoT 够用，不需要 few-shot 示例。但两项增强值得加：
+
+- **明确说"不确定就跳过"** — 研究发现 CoT 会过度提取，必须给模型「不提取」的权利
+- **Schema 硬约束** — 在 prompt 中定义 JSON key 的类型和描述（我们现有的四类定义已经做到）
+
+> 未来可以添加`few-shot`
 
 #### 7.1.3 四类定义 + 正例
 

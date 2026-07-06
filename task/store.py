@@ -6,7 +6,7 @@ import threading
 import time
 from pathlib import Path
 
-from config import TASKS_DIR
+from task.config import TASKS_DIR
 from task.models import TaskType, Task
 
 TASKS_DIR.mkdir(exist_ok=True)

@@ -152,8 +152,8 @@ switch_role("developer")  # reset
 print("\n--- 6. tool classes ---")
 
 from tools import TOOL_HANDLERS
-from checkpoint.tool import RollbackTool
-from audit.tool import ShowAuditTool
+from tools.rollback import RollbackTool
+from tools.show_audit import ShowAuditTool
 
 check("RollbackTool created", RollbackTool().name, "rollback")
 check("ShowAuditTool created", ShowAuditTool().name, "show_audit")

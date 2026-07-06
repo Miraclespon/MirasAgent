@@ -48,8 +48,15 @@ class BaseTool(ABC):
         """Called immediately after instantiation."""
         pass
 
+    def validate_args(self, **kwargs) -> str | None:
+        """Validate parameter legality. Return None=pass, str=error message (fed back to LLM)."""
+        return None
+
     def before_execute(self, **kwargs) -> ToolResult | None:
-        """Called before execute(). Return ToolResult to short-circuit (skip execute)."""
+        """Called before execute(). Validate args + checkpoint. Return ToolResult to short-circuit."""
+        err = self.validate_args(**kwargs)
+        if err:
+            return ToolResult.fail(f"Invalid args: {err}. Please fix and retry.")
         return None
 
     @abstractmethod

@@ -8,8 +8,8 @@ from vector_store.base import VectorCollection
 from model.embedders import BaseEmbedder
 from type.memory_types import MemoryCandidate
 from memory.scorer import MemoryScorer
-from memory.store import read_memory_frontmatter
-from memory.config import MemoryConfig
+from memory.store import read_memory_frontmatter, list_memory_files, read_memory_file
+from memory.config import MemoryConfig, MEMORY_FULL_LIST_THRESHOLD
 from memory.lock import RWLock
 
 
@@ -118,9 +118,16 @@ class MemoryRetriever:
     def retrieve_for_system_prompt(self, messages: list[dict]) -> str | None:
         """从消息列表中提取最后一条用户消息，检索并格式化记忆。
 
-        封装了"找最后用户消息 → 检索 → 格式化"三个步骤。
-        返回可直接注入 system prompt 的字符串，无结果时返回 None。
+        记忆数低于阈值时跳过向量检索，直接全量注入。
         """
+        try:
+            all_files = list_memory_files()
+        except Exception:
+            all_files = []
+
+        if len(all_files) <= MEMORY_FULL_LIST_THRESHOLD:
+            return self._retrieve_full_list(all_files)
+
         # 1.最后用户消息 就是 最新的消息
         last_user = ""
         for m in reversed(messages):
@@ -140,3 +147,34 @@ class MemoryRetriever:
             return self.format_for_injection(candidates) if candidates else None
         except Exception:
             return None
+
+    def _retrieve_full_list(self, files: list) -> str | None:
+        """记忆数低于阈值：全量列出，不走向量检索。"""
+        if not files:
+            return None
+        candidates: list[MemoryCandidate] = []
+        for f in files:
+            path_str = str(f)
+            fm = {}
+            try:
+                fm = read_memory_frontmatter(path_str)
+            except Exception:
+                pass
+            body = ""
+            text = read_memory_file(path_str) or ""
+            parts = text.split("---", 2)
+            if len(parts) >= 3:
+                body = parts[2].strip()
+            candidates.append(MemoryCandidate(
+                id=fm.get("name", f.stem),
+                file_path=path_str,
+                body=body[:500],
+                type=fm.get("type", "user"),
+                name=fm.get("name", f.stem),
+                description=fm.get("description", ""),
+                time=fm.get("time", ""),
+                timestamp=fm.get("timestamp", 0.0),
+                is_evergreen="core" in path_str.lower(),
+                cosine_similarity=1.0,
+            ))
+        return self.format_for_injection(candidates) if candidates else None

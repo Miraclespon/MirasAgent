@@ -7,10 +7,10 @@ from dotenv import load_dotenv
 from model.llm import client, MODEL, chat
 
 # ═══ 工作目录 ═══
-WORKDIR = Path(__file__).parent.resolve()
+WORKDIR = Path(r'C:\Users\86166\Desktop\asd')
 TRANSCRIPT_DIR = WORKDIR / ".transcripts"
 TOOL_RESULTS_DIR = WORKDIR / ".task_outputs" / "tool-results"
-TASKS_DIR = WORKDIR / ".tasks"
+
 
 load_dotenv(WORKDIR / '.env', override=True)
 

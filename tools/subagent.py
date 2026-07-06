@@ -88,11 +88,13 @@ class SubagentTool(BaseTool):
                 "Sub-agent system not initialized."
             )
 
+        # 模式 A：静态 — 从注册表拿预先定义好的
         if subagent_type:
             try:
                 spec = registry.get(subagent_type)
             except (KeyError, TypeError) as e:
                 return ToolResult.fail(str(e))
+        # # 模式 B：动态 — 现场造一个新的，用完就没了
         elif name and system_prompt:
             spec = Spec(
                 name=name,
@@ -107,7 +109,7 @@ class SubagentTool(BaseTool):
             )
 
         from subagents.dispatcher import dispatch
-
+        # 启动后台线程，返回 dispatch_id
         dispatch_id = dispatch(spec, description, runner)
         return ToolResult.success(
             f"Subagent '{spec.name}' dispatched as {dispatch_id}. "

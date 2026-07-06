@@ -4,7 +4,7 @@ from .utils import safe_path
 
 
 class EditArgs(BaseModel):
-    path: str = Field(description="File path to edit (relative to workspace)")
+    path: str = Field(description="File path to edit (must use relative path, e.g., src/main.py)")
     old_text: str = Field(description="Exact text to find and replace")
     new_text: str = Field(description="Text to replace with")
 
@@ -16,7 +16,22 @@ class EditTool(BaseTool):
     risk_level: int = 2
     checkpointable: bool = True
 
+    def validate_args(self, **kwargs) -> str | None:
+        path = kwargs.get("path", "").strip()
+        if not path:
+            return "path is required"
+        if not kwargs.get("old_text"):
+            return "old_text is required and must not be empty"
+        try:
+            safe_path(path)
+        except ValueError as e:
+            return str(e)
+        return None
+
     def before_execute(self, **kwargs) -> "ToolResult | None":
+        ret = super().before_execute(**kwargs)
+        if ret:
+            return ret
         from checkpoint.manager import save_checkpoint
         path = kwargs.get("path", "")
         if path:

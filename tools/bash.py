@@ -15,6 +15,14 @@ class BashTool(BaseTool):
     args_schema = BashArgs
     risk_level: int = 3
 
+    def validate_args(self, **kwargs) -> str | None:
+        cmd = (kwargs.get("command") or "").strip()
+        if not cmd:
+            return "command is required and must not be empty"
+        if len(cmd) > 10000:
+            return f"command too long ({len(cmd)} chars, max 10000)"
+        return None
+
     def execute(self, command: str, run_in_background: bool = False) -> ToolResult:
         try:
             r = subprocess.run(

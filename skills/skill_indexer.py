@@ -59,7 +59,9 @@ class SkillIndexer:
 
     def sync(self, skill_map: Dict[str, object]) -> dict:
         """增量同步：对比文件系统与 Chroma，处理新增和删除。"""
+        # 遍历文件目录的文件，找出所有的 skill_id
         fs_ids = set(skill_map.keys())
+        # 从 Chroma 取出之前的技能
         existing = self.collection.get()
         db_ids = set(existing.ids) if existing.ids else set()
 
@@ -79,10 +81,17 @@ class SkillIndexer:
                 if not m.get("active", True))
             if existing.metadatas else 0
         )
-        if total > 0 and inactive / total > 0.2:
+        from skills.config import SKILL_INACTIVE_CLEANUP_THRESHOLD
+        if total > 0 and inactive / total > SKILL_INACTIVE_CLEANUP_THRESHOLD:
+            inactive_ids = [
+                mid for mid, m in zip(existing.ids, existing.metadatas or [])
+                if not m.get("active", True)
+            ]
+            for mid in inactive_ids:
+                self.remove_skill(mid)
             logger.info(
-                f"[SkillIndexer] 非活跃技能占比 {inactive}/{total}，"
-                f"建议全量 rebuild"
+                f"[SkillIndexer] 硬删除 {len(inactive_ids)} 个非活跃技能 "
+                f"(占比 {inactive}/{total} > {SKILL_INACTIVE_CLEANUP_THRESHOLD:.0%})"
             )
 
         logger.info(
