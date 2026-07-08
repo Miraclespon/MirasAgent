@@ -29,7 +29,7 @@ ROLE_PRESETS = {
             "确保修改后代码可运行且不引入新问题。"
         ),
         "tools": ["bash", "write_file", "read_file", "grep", "glob"],
-        "max_risk": 2,
+        "max_risk": 3,
     },
     "reviewer": {
         "description": "审查代码质量、发现缺陷、提出改进建议",

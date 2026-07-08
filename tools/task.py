@@ -172,7 +172,20 @@ class CompleteTaskTool(BaseTool):
 
     def execute(self, task_id: str) -> ToolResult:
         try:
-            return ToolResult.success(complete_task(task_id))
+            msg = complete_task(task_id)
+            tasks = list_tasks()
+            lines = ["\n\033[33m## Current Tasks\033[0m"]
+            icons = {
+                "pending": " ",
+                "in_progress": "\033[36m>\033[0m",
+                "blocked": " ",
+                "completed": "\033[32m✓\033[0m",
+            }
+            for t in tasks:
+                icon = icons.get(t.status.value, "?")
+                lines.append(f"  [{icon}] {t.id}: {t.subject}")
+            print("".join(lines))
+            return ToolResult.success(msg)
         except (FileNotFoundError, Exception) as e:
             return ToolResult.fail(str(e))
 

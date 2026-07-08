@@ -88,6 +88,19 @@ def _compute_blocks(task_id: str, all_tasks: list[Task]) -> list[str]:
 
 ---
 
+## 核心
+
+**框架负责"什么是合法的"，Agent 只负责"合法集合里选哪个"**。
+
+具体来说：
+
+- 每轮对话开始，框架自动往系统提示词注入一个 `<TaskBoard>`，分三个区域：`<Ready>`（可认领）、`<Blocked>`（等待依赖）、`<InProgress>`（执行中）
+- Agent **只能**从 `<Ready>` 里选任务，用 `claim_task` 认领
+- 完成后必须 `complete_task`，框架自动解锁下游
+- Agent 想结束回合时，框架检查是否有活任务，有就拒绝结束
+
+这样 Agent 的决策空间被约束在合法范围内，不会跳过任务，也不会重复执行。
+
 ## 4. 状态机
 
 ```
@@ -173,35 +186,25 @@ def _compute_blocks(task_id: str, all_tasks: list[Task]) -> list[str]:
 
 ## 7. 硬性门控
 
-### 7.1 claim_task 门控
-
-```
-claim_task(t2):
-  ├─ t2.status != pending → 拒绝 "Task t2 is currently blocked/in_progress"
-  ├─ 存在未满足的依赖 → 拒绝 "Blocked by: [t1]"
-  └─ 通过 → status = in_progress, owner = agent
-```
-
-### 7.2 finish 门控
-
-```
-Agent 尝试结束 (submit_result / stop_reason=end_turn):
-  │
-  ▼
-扫描 .tasks/ 下所有 JSON，按当前 group_id 过滤
-  │
-  ├─ 存在非 completed 任务
-  │      → 拒绝，返回未完成任务列表（含 status）
-  │
-  └─ 全部 completed
-         → 逐个删除这些 JSON 文件
-         → 放行
-```
-
-### 7.3 拆解提醒
-
-Agent 收到复杂请求时（事件绑定较多、多文件操作），系统提醒：
-> "如果此请求涉及多个步骤，请先用 create_task 拆解为 3-7 个子任务。"
+> **1. 环检测（BFS）**
+>
+> `create_task` 和 `update_task` 修改 `blockedBy` 时，做 BFS 遍历：从新依赖出发沿 `blockedBy` 链走，如果走回自己就说明有环，直接拒绝。
+>
+> **2. 级联解锁**
+>
+> `complete_task(t1)` 完成后，通过反向索引找到所有依赖 t1 的任务，检查它们的依赖是否全部满足，满足就自动 `BLOCKED → PENDING`。这保证了 DAG 的流转不需要 Agent 手动管理。
+>
+> **3. 内存图索引**
+>
+> 原来每次 `complete_task` 都全扫磁盘 O(N) 找下游。我加了一层 `TaskGraphIndex`：启动时一次性加载所有任务到内存，构建 `_tasks`（id→对象）和 `_blocks`（id→下游集合）双索引。运行时 `complete_task` 解锁下游从 O(N) 降到 O(D)，D 是直接依赖该任务的数量。
+>
+> **4. 多 Agent 互斥**
+>
+> `claim_task` 用 `.lock` 文件做排他创建，保证两个 Agent 不能同时认领同一个任务。
+>
+> **5. Finish Gate**
+>
+> Agent 想结束回合时（`stop_reason != tool_use`），框架检查是否有未完成的任务。如果有，注入一条提示消息强制 Agent 继续工作。这解决了"做到一半就停"的问题。
 
 ---
 
@@ -341,3 +344,98 @@ delete_task(task_id: str)
 - 后台 bash 任务模块分离（另开重构）
 - TodoWrite 不做任何调整
 - 不做自动任务优先级排序（Agent 自行从 Ready 中选择）
+
+---
+
+## 13. 内存图索引优化
+
+### 13.1 问题
+
+原有实现中，`complete_task`、`list_tasks`、`delete_task` 等操作每次都全量扫描 `.tasks/*.json`：
+
+```python
+# 旧代码 — 每次 complete_task 都 O(N) 磁盘 IO
+def _unblock_downstream(completed_task_id: str) -> list[Task]:
+    for f in TASKS_DIR.glob("*.json"):       # O(N) glob
+        task = load_task(f.stem)             # O(1) JSON 读取，N 次
+        ...
+```
+
+当任务数增长时，磁盘 IO 成为瓶颈。
+
+### 13.2 方案：启动加载 + 内存索引
+
+新增 `task/graph_index.py`，实现 `TaskGraphIndex` 类：
+
+- **启动时** `build_from_disk()` 一次性 O(N) 加载所有任务到内存
+- **运行时** 所有查询走内存，磁盘只做持久化兜底
+- **反向索引** `_blocks: dict[str, set[str]]` 让 `unblock_downstream` 从 O(N) 降到 O(D)
+
+### 13.3 核心数据结构
+
+```python
+class TaskGraphIndex:
+    _tasks: dict[str, Task]        # task_id → Task 对象，O(1) 查询
+    _blocks: dict[str, set[str]]   # task_id → 依赖它的所有下游任务 ID（反向索引）
+    _lock: threading.RLock         # 线程安全
+    _initialized: bool             # 是否已从磁盘加载
+```
+
+### 13.4 API 方法
+
+| 方法 | 复杂度 | 说明 |
+|------|--------|------|
+| `build_from_disk()` | O(N) 一次 | 启动时加载所有任务 + 构建反向索引 |
+| `get(task_id)` | O(1) | 内存查询 |
+| `all_tasks()` | O(1) | 返回内存列表副本 |
+| `add(task)` | O(N) | 写内存 + 写磁盘 + 重建反向索引 |
+| `save(task)` | O(1) | 更新内存 + 写磁盘 |
+| `delete(task_id)` | O(D) | 删内存 + 删磁盘 + 清理反向索引 |
+| `blocks(task_id)` | O(1) | 查反向索引 |
+| `unblock_downstream(id)` | O(D) | 只查反向索引，不再全扫磁盘 |
+
+D = 依赖了该任务的下游任务数，通常远小于 N。
+
+### 13.5 改动文件
+
+| 文件 | 变更 |
+|------|------|
+| `task/graph_index.py` | **新增**：TaskGraphIndex 类 + 全局单例 `get_graph()` |
+| `task/api.py` | **重写**：所有 API 路由到 graph index，移除直接磁盘 glob |
+| `main.py` | **修改**：启动时调用 `get_graph().build_from_disk()` |
+| `task/graph.py` | **不变**：保留 `_initial_status`、`_would_create_cycle` 等纯逻辑函数 |
+| `task/store.py` | **不变**：`load_task`、`save_task` 仍由 graph_index 内部调用 |
+
+### 13.6 性能对比
+
+| 操作 | 改造前 | 改造后 |
+|------|--------|--------|
+| `list_tasks()` | O(N) 磁盘 glob + load | O(1) 内存列表 |
+| `complete_task()` | O(N) 磁盘 glob（全扫找下游） | O(D) 内存反向索引查询 |
+| `get_task()` | O(1) 单文件 load | O(1) 内存查询 |
+| `create_task()` | O(1) 单文件 write | O(1) 内存 + write + 重建索引 |
+| `delete_task()` | O(N) 磁盘 glob（全扫清引用） | O(D) 内存反向索引 |
+| `all_completed()` | O(N) 磁盘 glob | O(1) 内存遍历 |
+
+### 13.7 兜底机制
+
+每个 API 函数开头调用 `_ensure_graph()`：
+
+```python
+def _ensure_graph():
+    g = get_graph()
+    if not g.initialized:
+        g.build_from_disk()   # 兜底：内存未初始化时从磁盘加载
+    return g
+```
+
+即使启动时未显式调用 `build_from_disk()`（如测试环境），API 也能正常工作。
+
+### 13.8 并发安全
+
+- **内存锁**：`threading.RLock` 保护 `_tasks` 和 `_blocks` 的读写
+- **磁盘锁**：`claim_task` 保留 `.lock` 文件排他创建机制（多进程安全）
+- **写入顺序**：先更新内存，再写磁盘（内存优先，磁盘兜底）
+
+
+

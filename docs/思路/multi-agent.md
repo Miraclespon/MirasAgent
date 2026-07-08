@@ -2,19 +2,19 @@
 
 ## 架构总览
 
-本项目实现了一套 **Orchestrator-Worker 异步多智能体协作架构**（Anthropic 生产级模式），主 Agent 作为 orchestrator 统一派发任务，多个子 Agent 在后台线程中并行执行，结果异步注入到下一轮对话上下文。
+本项目实现了一套 **Orchestrator-Worker 异步多智能体协作架构**，主 Agent 作为 orchestrator 统一派发任务，多个子 Agent 在后台线程中并行执行，结果异步注入到下一轮对话上下文。
 
 ```
 ┌──────────────────────────────────────────────────────────┐
 │                  主 Agent (Orchestrator)                  │
 │                                                          │
-│  本轮: subagent(A) + subagent(B) + 干自己的活             │
-│        → 三个 dispatch_id 立即返回，不阻塞                │
-│        → 回合结束                                        │
+│  本轮: subagent(A) + subagent(B) + 干自己的活              │
+│        → 三个 dispatch_id 立即返回，不阻塞                  │
+│        → 回合结束                                         │
 │                                                          │
-│  下一轮开始:                                              │
+│  下一轮开始:                                               │
 │        → collect_results()                               │
-│        → A 完成, B 还在跑 → 注入 A 的结果                  │
+│        → A 完成, B 还在跑 → 注入 A 的结果                   │
 │        → LLM 看到 <SubagentResult> → 继续推理             │
 │        → 再等 B                                           │
 └──────────────────────────┬───────────────────────────────┘
@@ -55,7 +55,103 @@ class SubAgentSpec:
 - `tools` 只存字符串名，运行时从 ToolManager 懒加载
 - `max_risk` 子智能体的权限边界，超过后触发 PauseExecution → resolve_event HITL
 
-### 2. SubAgentRegistry — 启动时注册
+### 2. Role 预设 — 角色模板
+
+文件：`subagents/roles.py`
+
+为 SubAgentSpec 提供角色模板，通过 `role` 字段自动填充 `tools`、`system_prompt`、`max_risk`，避免每次新增子智能体都要手动配置。
+
+```python
+ROLE_PRESETS = {
+    "analyst": {
+        "description": "分析问题、搜索信息、输出结构化摘要",
+        "system_prompt": "你是分析专家 {name}。职责: {description}。你只能使用只读工具...",
+        "tools": ["grep", "glob", "read_file"],
+        "max_risk": 1,  # 只读，最低风险
+    },
+    "planner": {
+        "description": "拆解任务、制定执行计划、分配子任务",
+        "system_prompt": "你是规划专家 {name}。职责: {description}。拆解目标为独立的子任务...",
+        "tools": ["grep", "glob", "read_file", "task_create", "task_update"],
+        "max_risk": 1,
+    },
+    "executor": {
+        "description": "执行具体编码任务、修改文件、运行命令",
+        "system_prompt": "你是执行专家 {name}。职责: {description}。按计划高质量完成编码任务...",
+        "tools": ["bash", "write_file", "read_file", "grep", "glob"],
+        "max_risk": 3,  # 允许写文件、跑命令，较高风险
+    },
+    "reviewer": {
+        "description": "审查代码质量、发现缺陷、提出改进建议",
+        "system_prompt": "你是代码审查专家 {name}。职责: {description}。严格审查代码...",
+        "tools": ["grep", "glob", "read_file"],
+        "max_risk": 1,  # 只审不改
+    },
+}
+```
+
+**核心 API：**
+
+```python
+def get_role_preset(role: str) -> dict | None:
+    """返回指定角色预设的深拷贝，找不到返回 None。"""
+    
+def list_roles() -> list[dict]:
+    """返回所有可用角色列表，供 prompt 注入和外部查询使用。"""
+```
+
+**与 SubAgentSpec 的关系：**
+
+```python
+@dataclass
+class SubAgentSpec:
+    name: str
+    description: str
+    system_prompt: str = ""       # ← 默认空字符串
+    tools: list[str] = field(default_factory=list)  # ← 默认空列表
+    max_risk: int = 2
+    role: str | None = None       # ← 新增字段，触发自动填充
+
+    def __post_init__(self):
+        if self.role:
+            preset = get_role_preset(self.role)
+            if preset is None:
+                raise ValueError(f"Unknown role: {self.role}")
+            # 自动填充（用户显式指定的字段优先）
+            if not self.system_prompt:
+                self.system_prompt = preset["system_prompt"].format(
+                    name=self.name, description=self.description
+                )
+            if not self.tools:
+                self.tools = preset["tools"]
+            if self.max_risk == 2:  # 默认值时才覆盖
+                self.max_risk = preset["max_risk"]
+```
+
+**使用示例：**
+
+```python
+# 方式 1：只指定 role，自动填充
+spec = SubAgentSpec(name="researcher", description="研究技术概念", role="analyst")
+# → tools=["grep", "glob", "read_file"], max_risk=1, system_prompt="你是分析专家 researcher..."
+
+# 方式 2：role + 部分覆盖
+spec = SubAgentSpec(name="custom_reviewer", description="审查安全性", role="reviewer",
+                    tools=["grep", "read_file"])  # ← 显式覆盖 tools
+# → tools=["grep", "read_file"], max_risk=1, system_prompt="你是代码审查专家 custom_reviewer..."
+
+# 方式 3：不用 role，全手动配置
+spec = SubAgentSpec(name="custom", description="自定义角色",
+                    system_prompt="你是一个特殊的助手", tools=["bash", "write_file"], max_risk=3)
+```
+
+**设计要点：**
+- `get_role_preset()` 返回**深拷贝**，避免修改预设污染后续调用
+- `system_prompt` 中的 `{name}` 和 `{description}` 会被实际值替换
+- 用户显式指定的字段优先级高于 role 预设（如 `tools` 不为空则不覆盖）
+- `list_roles()` 供 `prompt/sections/subagents.py` 注入到系统提示词，让 LLM 知道有哪些可用角色
+
+### 3. SubAgentRegistry — 启动时注册
 
 文件：`subagents/registry.py`
 
@@ -249,6 +345,67 @@ subagent 内部 runner 循环:
     max_risk: L2
   </subagent_paused>
   → 调 resolve_event(event_id="evt_8471ee37", approved=True)
+```
+
+### 6. 状态保存
+
+**状态会保存到磁盘 JSON**，但它是**双层存储**（内存 + 磁盘），各有用途。
+
+第 1 层：内存（EventBus）
+
+```python
+# subagents/event_bus.py
+class EventBus:
+    _pending: dict[str, SubAgentState]  # 纯内存，进程结束就丢
+```
+
+**用途**：正常流程下，主智能体同一次会话内快速裁决，从内存取状态恢复，零 IO。
+
+第 2 层：磁盘（Checkpoint）
+
+```python
+# subagents/checkpoint.py
+class CheckpointManager:
+    def save(self, state: RunState) -> bool:
+        filepath = self._dir / f"sub_{state.run_id}.json"  # .checkpoints/subagents/sub_xxx.json
+        filepath.write_text(json.dumps(asdict(state), ...))
+```
+
+**用途**：防止进程崩溃导致状态丢失，支持跨会话恢复。
+
+<mark>`save()` 的调用时机（`runner.py`）</mark>
+
+有 **3 处**调用了 `ckpt.save()`：
+
+| 时机                     | 代码位置            | 保存内容                                               |
+| :----------------------- | :------------------ | :----------------------------------------------------- |
+| **① 暂停时**             | `runner.py:112-126` | 完整消息 + `pending_block`（待裁决的工具调用）         |
+| **② 每次工具成功执行后** | `runner.py:143-151` | 更新后的消息 + `tool_calls_done`，`pending_block=None` |
+
+加上 **1 处** `ckpt.delete()`：
+
+| 时机         | 代码位置               | 含义               |
+| :----------- | :--------------------- | :----------------- |
+| **正常完成** | `runner.py:164`, `346` | 任务结束，清理快照 |
+
+完整流程
+
+```
+子智能体执行中:
+  工具1 执行成功 → ckpt.save() → sub_abc123.json (pending_block=None)
+  工具2 执行成功 → ckpt.save() → sub_abc123.json (覆盖，pending_block=None)
+  工具3 风险过高 → ckpt.save() → sub_abc123.json (pending_block={tool: bash, ...})
+                 → EventBus 也存一份到内存
+                 → 抛出 PauseExecution
+
+主智能体裁决:
+  resolve_event(event_id)
+    → bus.resolve() 从内存取（正常路径，快）
+    → 内存没有？→ resolve_from_checkpoint() 扫磁盘 JSON（崩溃恢复路径）
+    → runner.resume(state, approved)
+      → 继续执行
+      → ckpt.save() 更新磁盘
+      → 全部完成 → ckpt.delete() 清理
 ```
 
 

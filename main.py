@@ -87,6 +87,10 @@ def agent_loop(messages: list):
         from checkpoint.manager import cleanup_checkpoints
         cleanup_checkpoints()
 
+        _log("正在构建任务图索引...")
+        from task.graph_index import get_graph
+        get_graph().build_from_disk()
+
         _log("正在初始化子智能体系统...")
         from subagents import init_subagents
         init_subagents([
@@ -96,9 +100,9 @@ def agent_loop(messages: list):
                 role="analyst",
             ),
             SubAgentSpec(
-                name="coder",
+                name="reviewer",
                 description="编写和修改代码文件，实现具体功能",
-                role="executor",
+                role="reviewer",
             ),
         ])
 
@@ -123,7 +127,6 @@ def agent_loop(messages: list):
         from subagents.dispatcher import collect_results, pending_count
         subagent_results = collect_results()
         if subagent_results:
-            from utils.utils import create_xml
             for sid, result_text in subagent_results.items():
                 # 将子智能体的结果插入到用户输入中
                 messages.append({"role": "user",
@@ -194,6 +197,18 @@ def agent_loop(messages: list):
                 reminder_content = (
                     "You have active teammates. Wait for their protocol messages "
                     "in inbox. Do NOT end the turn."
+                )
+                messages.append({"role": "user", "content": create_xml("Reminder", reminder_content)})
+                continue
+
+            # 子智能体场景：有活跃 subagent 时不要退出
+            from subagents.dispatcher import pending_count
+            sub_pending = pending_count()
+            if sub_pending > 0:
+                reminder_content = (
+                    f"You have {sub_pending} subagent(s) still running. "
+                    "Wait for their results before ending the turn. "
+                    "Results will appear as <SubagentResult> next turn."
                 )
                 messages.append({"role": "user", "content": create_xml("Reminder", reminder_content)})
                 continue
@@ -282,12 +297,13 @@ def agent_loop(messages: list):
                 if block.name == "todo_write":
                     todo_list_flag = True
 
-                # 如果工具调用是 compact，压缩后直接重试，不追加 tool_result
+                # 如果工具调用是 compact，补占位 tool_result，标记后继续处理剩余工具，压缩延迟到循环后
                 if block.name == "compact":
                     if result.status == "success" and result.result == "[COMPACT_TRIGGER]":
-                        messages[:] = compressor.compress(messages, force_level="deep")
+                        results.append({"type": "tool_result", "tool_use_id": block.id,
+                                        "content": "[Content compacted]"})
                         compact_happened = True
-                        break
+                        continue
 
                 # Build content from ToolResult
                 if result.ext_data.get("truncated"):
@@ -300,9 +316,6 @@ def agent_loop(messages: list):
                 hooks_registry.observe(Event.ON_TOOL_END, block=block, result=result)
                 results.append({"type": "tool_result", "tool_use_id": block.id, "content": content})
 
-        if compact_happened:
-            continue  # 压缩后直接重试，跳过 tool_result 追加
-
         user_content = list(results)
         bg_notifications = collect_background_results()
         if bg_notifications:
@@ -311,6 +324,10 @@ def agent_loop(messages: list):
             print(f"  \033[32m[inject] {len(bg_notifications)} background "
                   f"notification(s)\033[0m")
         messages.append({"role": "user", "content": user_content})
+
+        # compact 延迟压缩：此时 messages 配对完整，压缩安全
+        if compact_happened:
+            messages[:] = compressor.compress(messages, force_level="deep")
 
 
 if __name__ == "__main__":

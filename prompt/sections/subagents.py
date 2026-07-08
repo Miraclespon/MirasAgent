@@ -29,7 +29,7 @@ def build(builder, query=None, **_kw) -> str:
             f"{r['name']}: {r['description']} | tools=[{', '.join(r['tools'])}] | max_risk={r['max_risk']}"
             for r in roles
         ]
-        parts.append(create_xml("available_subagent_roles", lines=role_lines))
+        parts.append(create_xml("available_subagent_roles", subagents=role_lines))
 
     if not parts:
         return ""
@@ -40,3 +40,5 @@ def build(builder, query=None, **_kw) -> str:
         "To create fully custom: subagent(name=\"...\", system_prompt=\"...\", description=\"...\")."
     )
     return "\n".join(parts)
+
+

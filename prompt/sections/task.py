@@ -38,7 +38,12 @@ def build(builder, query=None, **_kw) -> str:
             "3. View the <Ready> section below and claim exactly ONE task\n"
             "4. Complete it before claiming the next\n"
             "5. If a task cannot be finished, call release_task to return it to the pool\n"
-            "6. Do NOT end the turn while tasks remain incomplete"
+            "6. Do NOT end the turn while tasks remain incomplete\n\n"
+            "## Tool Usage Guidelines\n\n"
+            "**Task System vs todo_write:**\n"
+            "- Task system (create_task/claim_task/complete_task) is for structured task management with dependencies\n"
+            "- todo_write is ONLY for lightweight scratch notes, NOT for tracking tasks\n"
+            "- NEVER duplicate tasks between the two systems — if using Task system, do NOT also call todo_write"
         )
 
     ready = []
@@ -94,7 +99,17 @@ def build(builder, query=None, **_kw) -> str:
         "6. If stuck on a task, call release_task(task_id) to return it to the pool\n"
         "7. If you need to change a task's description or dependencies, use update_task\n"
         "8. Delete unnecessary tasks with delete_task (only pending/blocked tasks can be deleted)\n"
-        "9. Only call submit_result when ALL tasks are completed"
+        "9. Only call submit_result when ALL tasks are completed\n\n"
+        "## Tool Usage Guidelines\n\n"
+        "**Task System (create_task/claim_task/complete_task):**\n"
+        "- Use for structured task management with dependencies and subagent delegation\n"
+        "- Automatically tracks progress, unblocks downstream tasks, and enforces finish gate\n"
+        "- Progress is automatically displayed to the user via `complete_task` output\n\n"
+        "**todo_write:**\n"
+        "- Use ONLY for lightweight, temporary scratch notes that don't need persistence\n"
+        "- Examples: \"Let me check X first\", \"Remember to ask user about Y\"\n"
+        "- NEVER use todo_write to duplicate tasks already tracked by the Task system\n"
+        "- If you're using Task system, do NOT also call todo_write to show progress — it's redundant"
     )
 
     return "\n".join(sections)

@@ -13,6 +13,7 @@ import threading
 import time
 from pathlib import Path
 
+from config import WORKDIR
 from checkpoint.config import CHECKPOINT_DIR, CHECKPOINT_RETENTION_DAYS
 
 CHECKPOINT_DIR.mkdir(exist_ok=True)
@@ -22,16 +23,25 @@ _NEW_FILE_SENTINEL = "__NEW_FILE__"
 _seq_lock = threading.Lock()
 
 
+def _resolve(file_path: str) -> Path:
+    """将（可能是相对的）路径按 WORKDIR 解析，与 write/edit 工具保持一致，
+    确保检查点 key 和回滚目标都指向文件真实所在的位置。"""
+    p = Path(file_path)
+    if not p.is_absolute():
+        p = WORKDIR / p
+    return p.resolve()
+
+
 def _encode_key(file_path: str) -> str:
     """将绝对路径编码为合法的目录名。"""
-    return str(Path(file_path).resolve()).replace(":", "").replace("\\", "/").replace("/", "_")
+    return str(_resolve(file_path)).replace(":", "").replace("\\", "/").replace("/", "_")
 
 
 def _checkpoint_dir(file_path: str) -> Path:
     d = CHECKPOINT_DIR / _encode_key(file_path)
     d.mkdir(exist_ok=True)
     # 记录原始路径，供 rollback_all 反查
-    (d / ".path").write_text(str(Path(file_path).resolve()), encoding="utf-8")
+    (d / ".path").write_text(str(_resolve(file_path)), encoding="utf-8")
     return d
 
 
@@ -52,7 +62,7 @@ def _next_seq(checkpoint_dir: Path) -> int:
 
 def save_checkpoint(file_path: str) -> None:
     """在文件被修改前保存当前内容到磁盘。如果文件不存在则标记为新建。"""
-    p = Path(file_path)
+    p = _resolve(file_path)
     try:
         content = p.read_text(encoding="utf-8") if p.exists() else _NEW_FILE_SENTINEL
     except Exception:
@@ -87,7 +97,7 @@ def rollback_file(file_path: str) -> tuple[bool, str]:
             leftover.unlink()
         d.rmdir()
 
-    p = Path(file_path).resolve()
+    p = _resolve(file_path)
     try:
         if content == _NEW_FILE_SENTINEL:
             if p.exists():

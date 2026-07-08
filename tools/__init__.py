@@ -31,6 +31,7 @@ from .task import (
     ReleaseTaskTool, UpdateTaskTool, DeleteTaskTool,
 )
 from .rollback import RollbackTool
+from .remove_file import RemoveFileTool
 from .show_audit import ShowAuditTool
 from .multi_agent import (
     SpawnTeammateTool, RequestShutdownTool, ListTeammatesTool,
@@ -38,16 +39,20 @@ from .multi_agent import (
     SubmitPlanTool, SubmitResultTool,
 )
 
+
+"""
+    "SpawnTeammateTool", "RequestShutdownTool", "ListTeammatesTool",
+    "SendMessageTool", "ReleaseRequestTool", "ReviewPlanTool",
+    "SubmitPlanTool", "SubmitResultTool",
+"""
 __all__ = [
     "BaseTool", "ToolResult", "ToolManager",
     "BashTool", "ReadTool", "WriteTool", "MoveTool", "EditTool", "GlobTool", "GrepTool",
     "TodoWriteTool", "LoadSkillTool", "CompactTool", "SubagentTool", "ResolveEventTool",
     "CreateTaskTool", "ListTasksTool", "GetTaskTool", "ClaimTaskTool", "CompleteTaskTool",
     "ReleaseTaskTool", "UpdateTaskTool", "DeleteTaskTool",
-    "SpawnTeammateTool", "RequestShutdownTool", "ListTeammatesTool",
-    "SendMessageTool", "ReleaseRequestTool", "ReviewPlanTool",
-    "SubmitPlanTool", "SubmitResultTool",
-    "RollbackTool", "ShowAuditTool",
+
+    "RollbackTool", "RemoveFileTool", "ShowAuditTool",
     "ConnectMcpTool", "DisconnectMcpTool",
     "TOOLS", "TOOL_HANDLERS",
 ]
