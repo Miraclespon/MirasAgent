@@ -5,15 +5,37 @@ from dataclasses import dataclass, field
 
 @dataclass
 class SubAgentSpec:
-    """子智能体定义，对齐 DeepAgents 字典配置的五个字段。
+    """子智能体定义。
 
-    name + description 是 LLM 判断"该用哪个助手"的唯一依据，
-    description 必须写清楚职责和调用场景。
+    通过 role 字段可快速指定预设角色，自动补齐 tools / system_prompt / max_risk。
+    不传 role 时保持现有行为（全手动）。
+    显式传的字段始终覆盖 role 预设。
     """
 
-    name: str                          # 唯一标识，LLM 通过 subagent_type 匹配
-    description: str                   # 职责描述，主智能体据此判断是否调用
-    system_prompt: str                 # 子智能体自己的系统提示词
-    tools: list[str] = field(default_factory=list)  # 可用工具名列表（字符串）
-    model: str | None = None           # None = 继承主智能体模型
-    max_risk: int = 2                  # 子智能体 auto_approve 上限，超限触发事件上报
+    name: str
+    description: str
+    system_prompt: str = ""
+    tools: list[str] = field(default_factory=list)
+    model: str | None = None
+    max_risk: int = 2
+    role: str | None = None     # 可选，analyst/planner/executor/reviewer
+
+    def __post_init__(self):
+        if not self.role:
+            return
+        from subagents.roles import get_role_preset
+        preset = get_role_preset(self.role)
+        if preset is None:
+            raise ValueError(
+                f"Unknown role '{self.role}'. "
+                f"Available: analyst, planner, executor, reviewer"
+            )
+        if not self.system_prompt:
+            self.system_prompt = preset["system_prompt"].format(
+                name=self.name, description=self.description,
+            )
+        if not self.tools:
+            self.tools = preset["tools"]
+        # max_risk: 默认值 2 时用预设覆盖，用户传非 2 值保留
+        if self.max_risk == 2:
+            self.max_risk = preset["max_risk"]
