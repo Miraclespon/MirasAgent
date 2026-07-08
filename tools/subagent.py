@@ -5,29 +5,31 @@ from .base import BaseTool, ToolResult
 
 
 class SubagentArgs(BaseModel):
-    # ── 静态模式：注册表里的子智能体 ──
     subagent_type: str | None = Field(
         default=None,
-        description="注册表里的子智能体名称，从 <available_subagents> 列表中选择。使用已注册的子智能体"
+        description="注册表里的子智能体名称"
     )
-    # ── 动态模式：现场创建临时助手 ──
+    # ── 动态模式：role 一键配置 + 可选覆盖 ──
+    role: str | None = Field(
+        default=None,
+        description="动态创建时的角色预设: analyst/planner/executor/reviewer。自动配置 tools/system_prompt/max_risk"
+    )
     name: str | None = Field(
         default=None,
-        description="动态创建：临时子智能体的名称"
+        description="动态创建：子智能体名称（role 模式下必填）"
     )
     system_prompt: str | None = Field(
         default=None,
-        description="动态创建：临时子智能体的系统提示词"
+        description="动态创建：覆盖 role 预设的 system_prompt"
     )
     tools: list[str] | None = Field(
         default=None,
-        description="可用工具名列表，默认 ['grep', 'glob', 'read_file']"
+        description="覆盖 role 预设的工具列表"
     )
     max_risk: int | None = Field(
         default=None,
-        description="权限上限，默认 2"
+        description="覆盖 role 预设的 max_risk"
     )
-    # ── 共用 ──
     description: str = Field(
         description="交给子智能体的任务描述"
     )
@@ -47,8 +49,9 @@ class SubagentTool(BaseTool):
     name = "subagent"
     description = (
         "委派任务给子智能体执行。"
-        "静态：subagent(subagent_type=\"<name>\", description=\"...\") 使用已注册的助手。"
-        "动态：subagent(name=\"...\", system_prompt=\"...\", description=\"...\") 创建临时助手。"
+        "静态: subagent(subagent_type=\"<name>\", description=\"...\")。"
+        "动态: subagent(role=\"analyst\", name=\"...\", description=\"...\")，"
+        "可选覆盖 tools/system_prompt/max_risk。"
     )
     args_schema = SubagentArgs
     risk_level: int = 2
@@ -58,19 +61,21 @@ class SubagentTool(BaseTool):
         subagent_type = kwargs.get("subagent_type", "").strip() if kwargs.get("subagent_type") else ""
         name = kwargs.get("name", "").strip() if kwargs.get("name") else ""
         system_prompt = kwargs.get("system_prompt", "").strip() if kwargs.get("system_prompt") else ""
+        role = kwargs.get("role", "").strip() if kwargs.get("role") else ""
         desc = kwargs.get("description", "").strip()
 
         if not desc:
             return "description is required"
         if len(desc) > 5000:
             return f"description too long ({len(desc)} chars, max 5000)"
-        if not subagent_type and not (name and system_prompt):
-            return "Must provide either subagent_type or name+system_prompt"
+        if not subagent_type and not (name and (system_prompt or role)):
+            return "Must provide either subagent_type, or name+system_prompt, or name+role"
         return None
 
     def execute(
         self, description: str,
         subagent_type: str | None = None,
+        role: str | None = None,
         name: str | None = None,
         system_prompt: str | None = None,
         tools: list[str] | None = None,
@@ -95,13 +100,29 @@ class SubagentTool(BaseTool):
             except (KeyError, TypeError) as e:
                 return ToolResult.fail(str(e))
         # # 模式 B：动态 — 现场造一个新的，用完就没了
-        elif name and system_prompt:
+        elif name and (system_prompt or role):
+            if role:
+                from subagents.roles import get_role_preset
+                preset = get_role_preset(role)
+                if preset is None:
+                    return ToolResult.fail(
+                        f"Unknown role '{role}'. Available: analyst, planner, executor, reviewer"
+                    )
+                final_prompt = system_prompt or preset["system_prompt"].format(
+                    name=name, description=description,
+                )
+                final_tools = tools or preset["tools"]
+                final_risk = max_risk or preset["max_risk"]
+            else:
+                final_prompt = system_prompt
+                final_tools = tools or ["grep", "glob", "read_file"]
+                final_risk = max_risk or 2
             spec = Spec(
                 name=name,
                 description="",
-                system_prompt=system_prompt,
-                tools=tools or ["grep", "glob", "read_file"],
-                max_risk=max_risk or 2,
+                system_prompt=final_prompt,
+                tools=final_tools,
+                max_risk=final_risk,
             )
         else:
             return ToolResult.fail(
