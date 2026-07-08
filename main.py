@@ -93,16 +93,12 @@ def agent_loop(messages: list):
             SubAgentSpec(
                 name="researcher",
                 description="研究技术概念，搜索和整理信息，输出结构化摘要",
-                system_prompt="你是技术研究员。用搜索和分析能力研究给定主题，输出简洁摘要。",
-                tools=["grep", "glob", "read_file"],
-                max_risk=2,
+                role="analyst",
             ),
             SubAgentSpec(
                 name="coder",
                 description="编写和修改代码文件，实现具体功能",
-                system_prompt="你是程序员。根据需求编写高质量代码，输出代码和解释。",
-                tools=["bash", "write_file", "read_file"],
-                max_risk=2,
+                role="executor",
             ),
         ])
 
