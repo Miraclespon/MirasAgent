@@ -33,24 +33,28 @@ class PermissionHook(BaseHook):
 
         from permission.rules import resolve_risk
         final_risk = resolve_risk(tool_name, base_level, args)
-
+        # 获取用户角色配置
         from permission.roles import get_role_config
         role_cfg = get_role_config()
+        # 获取角色相关配置
         max_risk = role_cfg["max_risk"]
         auto_approve = role_cfg["auto_approve"]
 
+        # 1. L4 + checkpointable 是否回滚 -> 没通过直接拒绝
         checkpointable = getattr(tool, "checkpointable", False) if tool is not None else False
         if final_risk >= 4 and not checkpointable:
             return (f"Permission denied: {tool_name} risk L4 and not checkpointable. "
                     f"L4 tools must support rollback.")
-
+        # 2. 工具风险等级 > 角色可承受的最大等级 -> 没通过直接拒绝
         if final_risk > max_risk:
             return (f"Permission denied: {tool_name} has final risk {final_risk}, "
                     f"but current role allows up to {max_risk}")
 
+        # 3. 调用此工具的风险等级 <= 用户角色的auto_approve -> 直接放行
         if final_risk <= auto_approve:
             return None
 
+        # 4. 弹窗询问用户——HITL
         reason = f"Risk L{final_risk} > auto_approve L{auto_approve}. Need confirmation."
         if not self._ask_user(tool_name, args, reason):
             return f"Permission denied by user: {tool_name}"

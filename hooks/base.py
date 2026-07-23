@@ -4,6 +4,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable
 from enum import Enum
 
+from hooks import Event
 from hooks.registry import HookRegistry
 
 class HookType(Enum):
