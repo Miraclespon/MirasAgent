@@ -4,8 +4,8 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable
 from enum import Enum
 
-from hooks import Event
-from hooks.registry import HookRegistry
+from hooks.event import Event
+
 
 class HookType(Enum):
     OBSERVER = "observer"
@@ -20,13 +20,5 @@ class BaseHook(ABC):
 
     @abstractmethod
     def events(self) -> dict[Event, Callable]:
-        """返回 {Event: handler_method} 映射。"""
+        """返回 {Event: handler_method} 映射，注册时由 HookRegistry 自动路由。"""
         ...
-
-    def register(self, reg: HookRegistry) -> None:
-        """根据 hook_type 自动路由到 add_observer 或 add_interceptor。"""
-        for event, handler in self.events().items():
-            if self.hook_type == HookType.INTERCEPTOR:
-                reg.add_interceptor(event, handler, self.priority)
-            else:
-                reg.add_observer(event, handler, self.priority)

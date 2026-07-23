@@ -2,7 +2,7 @@ from config import client, MODEL, VERBOSE_STARTUP
 from compact.config import MAX_REACTIVE_RETRIES
 from subagents import SubAgentSpec
 from tools import TOOLS, ToolManager
-from hooks import hooks_registry, load_defaults, Event
+from hooks import hooks_registry, load_hooks, Event
 from prompt import get_system_prompt, set_memory_retriever
 from prompt.cache import with_cache_system, with_cache_tools, with_cache_messages
 from compact import ContextCompressor
@@ -36,7 +36,7 @@ def agent_loop(messages: list):
         set_memory_retriever(_mem.retriever)
 
         _log("正在注册内置 Hooks...")
-        load_defaults()
+        load_hooks()
 
         _log("正在启动审计日志清理线程...")
         from audit.logger import cleanup_audit
