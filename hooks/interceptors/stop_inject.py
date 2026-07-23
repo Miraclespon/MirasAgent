@@ -1,16 +1,17 @@
 """Agent 停止拦截器：打印本轮摘要，可返回 force 消息强制继续。"""
 
-from hooks.base import BaseHook
+from hooks.base import BaseHook, HookType
 from hooks.event import Event
 
 
 class StopInjectHook(BaseHook):
     """ON_STOP 拦截器：目前只打印统计，不阻断停止。"""
 
+    hook_type = HookType.INTERCEPTOR
     priority = 0
 
-    def register(self, reg):
-        reg.add_interceptor(Event.ON_STOP, self.handle, self.priority)
+    def events(self):
+        return {Event.ON_STOP: self.handle}
 
     def handle(self, **kwargs) -> str | None:
         """Agent 即将停止时触发。返回 None 不阻断停止，返回 str 强制继续。"""

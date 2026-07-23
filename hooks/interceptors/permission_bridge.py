@@ -1,16 +1,17 @@
 """权限检查拦截器 — 风险等级 + 角色决策管线。"""
 
-from hooks.base import BaseHook
+from hooks.base import BaseHook,HookType
 from hooks.event import Event
 
 
 class PermissionHook(BaseHook):
     """PRE_TOOL_USE 拦截器：计算风险等级，与角色配置比对，决定放行/确认/拒绝。"""
 
+    hook_type = HookType.INTERCEPTOR
     priority = 100
 
-    def register(self, reg):
-        reg.add_interceptor(Event.PRE_TOOL_USE, self.handle, self.priority)
+    def events(self):
+        return {Event.PRE_TOOL_USE: self.handle}
 
     def handle(self, **kwargs) -> str | None:
         """主入口。返回 None=放行, str=阻断原因。"""
@@ -30,30 +31,26 @@ class PermissionHook(BaseHook):
 
         args = getattr(block, "input", {}) or {}
 
-        # 计算风险等级
         from permission.rules import resolve_risk
         final_risk = resolve_risk(tool_name, base_level, args)
-        # 获取用户角色和角色配置
+
         from permission.roles import get_role_config
         role_cfg = get_role_config()
         max_risk = role_cfg["max_risk"]
         auto_approve = role_cfg["auto_approve"]
 
-        # 1. L4 + 无回滚方案 → 无论角色一律拒绝
         checkpointable = getattr(tool, "checkpointable", False) if tool is not None else False
         if final_risk >= 4 and not checkpointable:
             return (f"Permission denied: {tool_name} risk L4 and not checkpointable. "
                     f"L4 tools must support rollback.")
-        # 2. 本次工具调用的风险 > 角色能够承受的最大风险 → 拒绝
+
         if final_risk > max_risk:
             return (f"Permission denied: {tool_name} has final risk {final_risk}, "
                     f"but current role allows up to {max_risk}")
 
-        # 3. 本次工具调用的风险 <= 角色自动通过阈值 → 直接放行
         if final_risk <= auto_approve:
             return None
 
-        # 4. 弹框询问用户是否允许
         reason = f"Risk L{final_risk} > auto_approve L{auto_approve}. Need confirmation."
         if not self._ask_user(tool_name, args, reason):
             return f"Permission denied by user: {tool_name}"

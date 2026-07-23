@@ -1,25 +1,28 @@
 """工具调用观察者：日志、大输出告警、错误记录、审计日志。"""
 
-from hooks.base import BaseHook
+from hooks.base import BaseHook, HookType
 from hooks.event import Event
 
 
 class ToolLoggerHook(BaseHook):
     """观察工具调用全生命周期，记录日志和审计。"""
 
+    hook_type = HookType.OBSERVER
     priority = 0
 
-    def register(self, reg):
-        reg.add_interceptor(Event.PRE_TOOL_USE, self.log_tool_use, self.priority)
-        reg.add_observer(Event.ON_TOOL_START, self.on_tool_start, self.priority)
-        reg.add_observer(Event.ON_TOOL_END, self.on_tool_end, self.priority)
-        reg.add_observer(Event.ON_TOOL_ERROR, self.on_tool_error, self.priority)
+    def events(self):
+        return {
+            Event.PRE_TOOL_USE: self.log_tool_use,
+            Event.ON_TOOL_START: self.on_tool_start,
+            Event.ON_TOOL_END: self.on_tool_end,
+            Event.ON_TOOL_ERROR: self.on_tool_error,
+        }
 
     def log_tool_use(self, **kwargs):
-        """记录即将执行的工具（拦截型但不阻断，仅打印日志）。"""
+        """记录即将执行的工具（不阻断，仅打印日志）。"""
         block = kwargs.get("block")
         if block is None:
-            return None
+            return
         args_preview = str(list(getattr(block, "input", {}).values())[:2])[:60]
         print(f"\033[90m[HOOK] {block.name}({args_preview})\033[0m")
         return None

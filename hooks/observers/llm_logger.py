@@ -1,18 +1,21 @@
 """LLM 调用观察者：记录 LLM 调用的开始、结束和错误。"""
 
-from hooks.base import BaseHook
+from hooks.base import BaseHook,HookType
 from hooks.event import Event
 
 
 class LlmLoggerHook(BaseHook):
     """观察 LLM 调用生命周期，打印统计信息。"""
 
+    hook_type = HookType.OBSERVER
     priority = 0
 
-    def register(self, reg):
-        reg.add_observer(Event.ON_LLM_START, self.on_llm_start, self.priority)
-        reg.add_observer(Event.ON_LLM_END, self.on_llm_end, self.priority)
-        reg.add_observer(Event.ON_LLM_ERROR, self.on_llm_error, self.priority)
+    def events(self):
+        return {
+            Event.ON_LLM_START: self.on_llm_start,
+            Event.ON_LLM_END: self.on_llm_end,
+            Event.ON_LLM_ERROR: self.on_llm_error,
+        }
 
     def on_llm_start(self, **kwargs):
         system = kwargs.get("system", "")
