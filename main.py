@@ -4,6 +4,7 @@ from subagents import SubAgentSpec
 from tools import TOOLS, ToolManager
 from hooks import hooks_registry, load_defaults, Event
 from prompt import get_system_prompt, set_memory_retriever
+from prompt.cache import with_cache_system, with_cache_tools, with_cache_messages
 from compact import ContextCompressor
 from memory import MemorySystem, maintain, init_memory
 from task import should_run_background, start_background_task, collect_background_results
@@ -18,48 +19,6 @@ from commands import handle as _cmd_handle
 
 _memory_init_done = False
 _mem: MemorySystem | None = None
-
-
-# ═══ Prompt Cache helpers ═══
-# Cache breakpoints: system + tools + history prefix are static across turns,
-# so we mark them for server-side caching to save 90% on input token cost.
-
-def _with_cache_system(system: str) -> list[dict]:
-    """Wrap system prompt as a cached text block."""
-    return [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
-
-
-def _with_cache_tools(tools: list[dict]) -> list[dict]:
-    """Add cache_control to the last tool definition."""
-    if not tools:
-        return tools
-    result = list(tools)
-    result[-1] = {**result[-1], "cache_control": {"type": "ephemeral"}}
-    return result
-
-
-def _with_cache_messages(messages: list[dict], uncached_tail: int = 2) -> list[dict]:
-    """Mark a cache breakpoint before the last N messages.
-
-    Everything before the breakpoint is eligible for caching;
-    the tail remains uncached since it changes every turn.
-    """
-    if len(messages) <= uncached_tail:
-        return messages
-    breakpoint_idx = len(messages) - uncached_tail
-    msg = dict(messages[breakpoint_idx])
-    content = msg.get("content", "")
-    if isinstance(content, str):
-        msg["content"] = [{"type": "text", "text": content,
-                           "cache_control": {"type": "ephemeral"}}]
-    elif isinstance(content, list) and content:
-        msg["content"] = [b.model_dump() if hasattr(b, "model_dump") else b
-                          for b in content]
-        msg["content"][-1] = {**msg["content"][-1],
-                              "cache_control": {"type": "ephemeral"}}
-    result = list(messages)
-    result[breakpoint_idx] = msg
-    return result
 
 
 def agent_loop(messages: list):
@@ -157,9 +116,9 @@ def agent_loop(messages: list):
         try:
             response = client.messages.create(
                 model=MODEL,
-                system=_with_cache_system(system),
-                messages=_with_cache_messages(messages),
-                tools=_with_cache_tools(TOOLS),
+                system=with_cache_system(system),
+                messages=with_cache_messages(messages),
+                tools=with_cache_tools(TOOLS),
                 max_tokens=16000,
             )
             reactive_retries = 0
@@ -223,11 +182,8 @@ def agent_loop(messages: list):
             if incomplete:
                 summary_lines = []
                 for t in incomplete:
-                    icon = {
-                        TaskStatus.PENDING: "○",
-                        TaskStatus.IN_PROGRESS: "●",
-                        TaskStatus.BLOCKED: "🔒",
-                    }.get(t.status, "?")
+                    from task.task_utils import get_icon
+                    icon = get_icon(t)
                     summary_lines.append(
                         f"  {icon} {t.id}: {t.subject} [{t.status.value}]"
                     )

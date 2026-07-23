@@ -2,10 +2,11 @@
 
 import threading
 from .base import BaseTool, ToolResult
+from .mcp import McpToolRegistry
 
 
 class ToolManager:
-    """Thread-safe singleton that discovers, creates, and manages tool instances.
+    """线程安全的单例类，负责管理tools
 
     Usage:
         mgr = ToolManager()
@@ -32,7 +33,7 @@ class ToolManager:
         self._instances: dict[str, BaseTool] = {}
         self._initialized = True
 
-    def set_mcp_registry(self, registry) -> None:
+    def set_mcp_registry(self, registry:McpToolRegistry) -> None:
         """注入 MCP 工具注册表，使 create_tool 能查到 MCP 工具。"""
         self._mcp_registry = registry
 
@@ -47,13 +48,18 @@ class ToolManager:
                 self.tool_classes[cls.name] = cls
 
     def create_tool(self, name: str) -> BaseTool | None:
-        """Lazy-instantiate a tool by name. Returns None if not found."""
+        """根据tools名称进行懒加载，遇到新的function calling就动态创建对应的Tool对象"""
+
+        # 如果以前创建过，就直接返回
         if name in self._instances:
             return self._instances[name]
 
+        # 从本地工具类中获取对应的类
         cls = self.tool_classes.get(name)
+
+        # 如果本地没有，就从MCP工具类中获取
         if cls is None:
-            # Fallback to MCP registry
+            # 安全地访问 self._mcp_registry
             mcp_registry = getattr(self, '_mcp_registry', None)
             if mcp_registry:
                 wrapper = mcp_registry.get_tool(name)
@@ -122,11 +128,12 @@ class ToolManager:
         if tool is None:
             return ToolResult.fail(f"Unknown tool: {tool_name}")
 
-        # before_execute may short-circuit
+        #  1.执行before
         short = tool.before_execute(**kwargs)
         if short is not None:
             return short
-
+        #  2.正式执行tool
         result = tool.execute(**kwargs)
+        #  3.执行after
         tool.after_execute(result)
         return result

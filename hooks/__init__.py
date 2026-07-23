@@ -9,14 +9,13 @@ hooks_registry = HookRegistry()
 
 def load_defaults():
     """Register all built-in hooks."""
-    from hooks.observers.llm_logger import register as reg_llm
-    from hooks.observers.tool_logger import register as reg_tool
-    from hooks.interceptors.permission_bridge import register as reg_perm
-    from hooks.interceptors.stop_inject import register as reg_stop
-    reg_llm(hooks_registry)
-    reg_tool(hooks_registry)
-    reg_perm(hooks_registry)
-    reg_stop(hooks_registry)
+    from hooks.observers.llm_logger import LlmLoggerHook
+    from hooks.observers.tool_logger import ToolLoggerHook
+    from hooks.interceptors.permission_bridge import PermissionHook
+    from hooks.interceptors.stop_inject import StopInjectHook
+
+    for hook_cls in [LlmLoggerHook, ToolLoggerHook, PermissionHook, StopInjectHook]:
+        hook_cls().register(hooks_registry)
 
 
 __all__ = ["Event", "HookRegistry", "hooks_registry", "load_defaults"]
