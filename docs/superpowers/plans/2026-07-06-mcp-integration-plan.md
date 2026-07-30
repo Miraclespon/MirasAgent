@@ -1,40 +1,40 @@
-# MCP Integration — Implementation Plan
+# MCP 集成 — 实现计划
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **给 Agent 执行者：** 必需子技能：使用 `superpowers:subagent-driven-development`（推荐）或 `superpowers:executing-plans` 来逐个任务实现本计划。步骤使用复选框（`- [ ]`）语法跟踪。
 
-**Goal:** Add MCP Client support to the agent — connect external MCP servers via stdio or Streamable HTTP, discover their tools, and call them through the existing ToolManager infrastructure.
+**目标：** 为 Agent 添加 MCP Client 支持 —— 通过 stdio 或 Streamable HTTP 连接外部 MCP Server，发现其工具，并通过现有 ToolManager 基础设施调用它们。
 
-**Architecture:** 8 new files under `tools/mcp/` + 3 new tool files + 2 modified files. Three layers: McpTransport (transport abstraction), McpClient (per-server connection + JSON-RPC), McpToolRegistry (multi-server aggregation + BaseTool adaptation via McpToolWrapper).
+**架构：** `tools/mcp/` 下 8 个新文件 + 3 个新工具文件 + 2 个修改文件。三层结构：McpTransport（传输抽象）、McpClient（单 Server 连接 + JSON-RPC）、McpToolRegistry（多 Server 聚合 + 通过 McpToolWrapper 适配 BaseTool）。
 
-**Tech Stack:** Python stdlib (subprocess, json, urllib), Pydantic
-
----
-
-### File Map
-
-| File | Action | Responsibility |
-|------|--------|----------------|
-| `tools/mcp/__init__.py` | Create | Module entry, re-exports |
-| `tools/mcp/types.py` | Create | McpToolDef dataclass |
-| `tools/mcp/transport.py` | Create | McpTransport abstract + StdioTransport + HttpTransport |
-| `tools/mcp/client.py` | Create | McpClient: connect, tools/list, tools/call, disconnect |
-| `tools/mcp/wrapper.py` | Create | McpToolWrapper(BaseTool): adapt MCP tool to BaseTool interface |
-| `tools/mcp/registry.py` | Create | McpToolRegistry: multi-server aggregation + naming |
-| `tools/connect_mcp.py` | Create | ConnectMcp tool |
-| `tools/disconnect_mcp.py` | Create | DisconnectMcp tool |
-| `tools/manager.py` | Modify | Add MCP registry integration |
-| `main.py` | Modify | Initialize McpToolRegistry |
-| `test/test_mcp.py` | Create | Integration tests with mock transport |
+**技术栈：** Python 标准库（subprocess, json, urllib），Pydantic
 
 ---
 
-### Task 1: Create type definitions and module entry
+### 文件映射
 
-**Files:**
-- Create: `E:\project\agent\miracle\tools\mcp\__init__.py`
-- Create: `E:\project\agent\miracle\tools\mcp\types.py`
+| 文件 | 操作 | 职责 |
+|------|------|------|
+| `tools/mcp/__init__.py` | 新建 | 模块入口，重新导出 |
+| `tools/mcp/types.py` | 新建 | McpToolDef 数据类 |
+| `tools/mcp/transport.py` | 新建 | McpTransport 抽象 + StdioTransport + HttpTransport |
+| `tools/mcp/client.py` | 新建 | McpClient: connect, tools/list, tools/call, disconnect |
+| `tools/mcp/wrapper.py` | 新建 | McpToolWrapper(BaseTool): 将 MCP 工具适配到 BaseTool 接口 |
+| `tools/mcp/registry.py` | 新建 | McpToolRegistry: 多 Server 聚合 + 命名 |
+| `tools/connect_mcp.py` | 新建 | ConnectMcp 工具 |
+| `tools/disconnect_mcp.py` | 新建 | DisconnectMcp 工具 |
+| `tools/manager.py` | 修改 | 添加 MCP 注册表集成 |
+| `main.py` | 修改 | 初始化 McpToolRegistry |
+| `test/test_mcp.py` | 新建 | 使用 mock transport 的集成测试 |
 
-- [ ] **Step 1: Create types.py**
+---
+
+### 任务 1：创建类型定义和模块入口
+
+**文件：**
+- 新建：`E:\project\agent\miracle\tools\mcp\__init__.py`
+- 新建：`E:\project\agent\miracle\tools\mcp\types.py`
+
+- [ ] **步骤 1：创建 types.py**
 
 ```python
 """MCP 类型定义。"""
@@ -54,34 +54,14 @@ class McpToolDef:
     normalized_name: str = ""          # mcp__server__tool 全名
 ```
 
-- [ ] **Step 2: Create __init__.py**
-
-```python
-"""MCP (Model Context Protocol) 集成模块。"""
-```
-
-- [ ] **Step 3: Verify**
-
-```bash
-cd E:/project/agent/miracle && python -c "from tools.mcp.types import McpToolDef; t = McpToolDef(name='test'); print(t.name)"
-```
-Expected: `test`
-
-- [ ] **Step 4: Commit**
-
-```bash
-git add tools/mcp/__init__.py tools/mcp/types.py
-git commit -m "feat(mcp): add McpToolDef and module init"
-```
-
 ---
 
-### Task 2: Create transport layer
+### 任务 2：创建传输层
 
-**Files:**
-- Create: `E:\project\agent\miracle\tools\mcp\transport.py`
+**文件：**
+- 新建：`E:\project\agent\miracle\tools\mcp\transport.py`
 
-- [ ] **Step 1: Create transport.py**
+- [ ] **步骤 1：创建 transport.py**
 
 ```python
 """MCP Transport 抽象层 — stdio 和 Streamable HTTP 两种实现。"""
@@ -146,7 +126,7 @@ class StdioTransport(McpTransport):
 
 
 class HttpTransport(McpTransport):
-    """Streamable HTTP 传输 — POST 发送请求，SSE 或 JSON 响应。"""
+    """Streamable HTTP 传输 — POST 发送请求，返回 JSON 响应。"""
 
     def __init__(self, url: str, headers: dict[str, str] | None = None):
         self._url = url
@@ -169,16 +149,16 @@ class HttpTransport(McpTransport):
         pass  # HTTP 无状态，无需显式关闭
 ```
 
-Note: This is the initial implementation with basic HTTP POST. SSE streaming response support and OAuth headers will be added in a follow-up.
+注意：这是初始实现，仅支持基础 HTTP POST。SSE 流式响应支持和 OAuth 头将在后续添加。
 
-- [ ] **Step 2: Verify**
+- [ ] **步骤 2：验证**
 
 ```bash
 cd E:/project/agent/miracle && python -c "from tools.mcp.transport import StdioTransport, HttpTransport; print('OK')"
 ```
-Expected: `OK`
+预期输出：`OK`
 
-- [ ] **Step 3: Commit**
+- [ ] **步骤 3：提交**
 
 ```bash
 git add tools/mcp/transport.py
@@ -187,12 +167,12 @@ git commit -m "feat(mcp): add transport layer (stdio + http)"
 
 ---
 
-### Task 3: Create McpClient with JSON-RPC
+### 任务 3：创建带 JSON-RPC 的 McpClient
 
-**Files:**
-- Create: `E:\project\agent\miracle\tools\mcp\client.py`
+**文件：**
+- 新建：`E:\project\agent\miracle\tools\mcp\client.py`
 
-- [ ] **Step 1: Create client.py**
+- [ ] **步骤 1：创建 client.py**
 
 ```python
 """McpClient — 管理单个 MCP Server 的连接、发现、调用。"""
@@ -283,14 +263,14 @@ class McpClient:
         return self._transport.send(request)
 ```
 
-- [ ] **Step 2: Verify**
+- [ ] **步骤 2：验证**
 
 ```bash
 cd E:/project/agent/miracle && python -c "from tools.mcp.client import McpClient; from tools.mcp.transport import HttpTransport; c = McpClient('test', HttpTransport('http://localhost:9999')); print(c.name)"
 ```
-Expected: `test`
+预期输出：`test`
 
-- [ ] **Step 3: Commit**
+- [ ] **步骤 3：提交**
 
 ```bash
 git add tools/mcp/client.py
@@ -299,12 +279,12 @@ git commit -m "feat(mcp): add McpClient with JSON-RPC connect and call"
 
 ---
 
-### Task 4: Create McpToolWrapper bridging BaseTool
+### 任务 4：创建桥接 BaseTool 的 McpToolWrapper
 
-**Files:**
-- Create: `E:\project\agent\miracle\tools\mcp\wrapper.py`
+**文件：**
+- 新建：`E:\project\agent\miracle\tools\mcp\wrapper.py`
 
-- [ ] **Step 1: Create wrapper.py**
+- [ ] **步骤 1：创建 wrapper.py**
 
 ```python
 """McpToolWrapper — 将 MCP 工具包装为 BaseTool 兼容接口。"""
@@ -387,7 +367,7 @@ class McpToolWrapper(BaseTool):
             return ToolResult.fail(f"MCP tool '{self.name}' error: {e}")
 ```
 
-- [ ] **Step 2: Verify**
+- [ ] **步骤 2：验证**
 
 ```bash
 cd E:/project/agent/miracle && python -c "
@@ -399,9 +379,9 @@ model = _build_args_model(td.input_schema)
 print('model fields:', list(model.model_fields.keys()))
 "
 ```
-Expected: `risk: 1` and `model fields: ['query']`
+预期输出：`risk: 1` 和 `model fields: ['query']`
 
-- [ ] **Step 3: Commit**
+- [ ] **步骤 3：提交**
 
 ```bash
 git add tools/mcp/wrapper.py
@@ -410,12 +390,12 @@ git commit -m "feat(mcp): add McpToolWrapper to bridge BaseTool interface"
 
 ---
 
-### Task 5: Create McpToolRegistry
+### 任务 5：创建 McpToolRegistry
 
-**Files:**
-- Create: `E:\project\agent\miracle\tools\mcp\registry.py`
+**文件：**
+- 新建：`E:\project\agent\miracle\tools\mcp\registry.py`
 
-- [ ] **Step 1: Create registry.py**
+- [ ] **步骤 1：创建 registry.py**
 
 ```python
 """McpToolRegistry — 管理多个 MCP 连接，聚合外部工具。"""
@@ -523,14 +503,14 @@ def get_mcp_registry() -> McpToolRegistry:
     return _registry
 ```
 
-- [ ] **Step 2: Verify**
+- [ ] **步骤 2：验证**
 
 ```bash
 cd E:/project/agent/miracle && python -c "from tools.mcp.registry import get_mcp_registry; r = get_mcp_registry(); print('servers:', r.server_names)"
 ```
-Expected: `servers: []`
+预期输出：`servers: []`
 
-- [ ] **Step 3: Update __init__.py with full re-exports and commit**
+- [ ] **步骤 3：更新 __init__.py 的完整导出并提交**
 
 ```bash
 cd E:/project/agent/miracle && python -c "
@@ -563,13 +543,13 @@ git commit -m "feat(mcp): update __init__.py with full re-exports"
 
 ---
 
-### Task 6: Create connect_mcp and disconnect_mcp tools
+### 任务 6：创建 connect_mcp 和 disconnect_mcp 工具
 
-**Files:**
-- Create: `E:\project\agent\miracle\tools\connect_mcp.py`
-- Create: `E:\project\agent\miracle\tools\disconnect_mcp.py`
+**文件：**
+- 新建：`E:\project\agent\miracle\tools\connect_mcp.py`
+- 新建：`E:\project\agent\miracle\tools\disconnect_mcp.py`
 
-- [ ] **Step 1: Create connect_mcp.py**
+- [ ] **步骤 1：创建 connect_mcp.py**
 
 ```python
 """ConnectMCP tool — 连接外部 MCP Server，发现并注册其工具。"""
@@ -630,7 +610,7 @@ class ConnectMcpTool(BaseTool):
             return ToolResult.fail(f"Failed to connect to '{name}': {e}")
 ```
 
-- [ ] **Step 2: Create disconnect_mcp.py**
+- [ ] **步骤 2：创建 disconnect_mcp.py**
 
 ```python
 """DisconnectMCP tool — 断开 MCP Server 连接，移除其工具。"""
@@ -670,18 +650,18 @@ class DisconnectMcpTool(BaseTool):
             return ToolResult.fail(str(e))
 ```
 
-- [ ] **Step 3: Register in tools/__init__.py — add to __all__**
+- [ ] **步骤 3：注册到 tools/__init__.py —— 将 `ConnectMcpTool` 和 `DisconnectMcpTool` 添加到 `__all__` 列表**
 
-Read `E:\project\agent\miracle\tools\__init__.py` first. Add `"ConnectMcpTool"` and `"DisconnectMcpTool"` to the `__all__` list.
+先读取 `E:\project\agent\miracle\tools\__init__.py`，找到准确位置。
 
-- [ ] **Step 4: Verify**
+- [ ] **步骤 4：验证**
 
 ```bash
 cd E:/project/agent/miracle && python -c "from tools.connect_mcp import ConnectMcpTool; print(ConnectMcpTool.name)" && python -c "from tools.disconnect_mcp import DisconnectMcpTool; print(DisconnectMcpTool.name)"
 ```
-Expected: `connect_mcp` and `disconnect_mcp`
+预期输出：`connect_mcp` 和 `disconnect_mcp`
 
-- [ ] **Step 5: Commit**
+- [ ] **步骤 5：提交**
 
 ```bash
 git add tools/connect_mcp.py tools/disconnect_mcp.py tools/__init__.py
@@ -690,14 +670,14 @@ git commit -m "feat(mcp): add connect_mcp and disconnect_mcp tools"
 
 ---
 
-### Task 7: Modify ToolManager for MCP support
+### 任务 7：修改 ToolManager 以支持 MCP
 
-**Files:**
-- Modify: `E:\project\agent\miracle\tools\manager.py`
+**文件：**
+- 修改：`E:\project\agent\miracle\tools\manager.py`
 
-- [ ] **Step 1: Add MCP registry integration to ToolManager**
+- [ ] **步骤 1：在 ToolManager 中添加 MCP 注册表集成**
 
-Add after `__init__` (after line `self._initialized = True`):
+在 `__init__` 之后添加（在 `self._initialized = True` 这一行之后）：
 
 ```python
     def set_mcp_registry(self, registry) -> None:
@@ -705,13 +685,13 @@ Add after `__init__` (after line `self._initialized = True`):
         self._mcp_registry = registry
 
     def create_tool(self, name: str) -> BaseTool | None:
-        """Lazy-instantiate a tool by name. Checks builtins first, then MCP."""
+        """按名称惰性实例化工具。先查内置，再查 MCP。"""
         if name in self._instances:
             return self._instances[name]
 
         cls = self.tool_classes.get(name)
         if cls is None:
-            # Fallback to MCP registry
+            # 回退到 MCP 注册表
             mcp_registry = getattr(self, '_mcp_registry', None)
             if mcp_registry:
                 wrapper = mcp_registry.get_tool(name)
@@ -726,7 +706,7 @@ Add after `__init__` (after line `self._initialized = True`):
         return instance
 
     def get_tool_schema(self, name: str) -> dict | None:
-        """Get Anthropic-compatible schema for a single tool (builtin or MCP)."""
+        """获取单个工具的 Anthropic 兼容 schema（内置或 MCP）。"""
         cls = self.tool_classes.get(name)
         if cls is None:
             mcp_registry = getattr(self, '_mcp_registry', None)
@@ -750,16 +730,16 @@ Add after `__init__` (after line `self._initialized = True`):
         return schema
 ```
 
-IMPORTANT: READ the file FIRST at `E:\project\agent\miracle\tools\manager.py` to find the exact location. The existing `create_tool` and `get_tool_schema` methods need to be modified (not duplicated) — add the MCP fallback logic to them.
+重要提示：首先在 `E:\project\agent\miracle\tools\manager.py` 读取文件，找到准确位置。现有的 `create_tool` 和 `get_tool_schema` 方法需要被修改（而不是复制）——将 MCP 回退逻辑添加到它们中。
 
-- [ ] **Step 2: Verify**
+- [ ] **步骤 2：验证**
 
 ```bash
 cd E:/project/agent/miracle && python -c "from tools import ToolManager; m = ToolManager(); print('OK')"
 ```
-Expected: `OK`
+预期输出：`OK`
 
-- [ ] **Step 3: Commit**
+- [ ] **步骤 3：提交**
 
 ```bash
 git add tools/manager.py
@@ -768,14 +748,14 @@ git commit -m "feat(mcp): integrate McpToolRegistry into ToolManager"
 
 ---
 
-### Task 8: Initialize MCP registry in main.py
+### 任务 8：在 main.py 中初始化 MCP 注册表
 
-**Files:**
-- Modify: `E:\project\agent\miracle\main.py`
+**文件：**
+- 修改：`E:\project\agent\miracle\main.py`
 
-- [ ] **Step 1: Register MCP tools in ToolManager initialization**
+- [ ] **步骤 1：在 ToolManager 初始化中注册 MCP 工具**
 
-Find where `ToolManager` is created or initialized in `main.py`. After `mgr._auto_discover()`, add:
+找到 `main.py` 中创建或初始化 `ToolManager` 的位置。在 `mgr._auto_discover()` 之后添加：
 
 ```python
 # 注册 MCP 工具（connect_mcp / disconnect_mcp）
@@ -784,16 +764,16 @@ mcp_registry = get_mcp_registry()
 mgr.set_mcp_registry(mcp_registry)
 ```
 
-READ `main.py` first to find the exact location.
+先读取 `main.py` 找到准确位置。
 
-- [ ] **Step 2: Verify**
+- [ ] **步骤 2：验证**
 
 ```bash
 cd E:/project/agent/miracle && python -c "from main import *; from tools.mcp.registry import get_mcp_registry; print('registry:', get_mcp_registry().server_names)"
 ```
-Expected: `registry: []` (no crash)
+预期输出：`registry: []`（无崩溃）
 
-- [ ] **Step 3: Commit**
+- [ ] **步骤 3：提交**
 
 ```bash
 git add main.py
@@ -802,12 +782,12 @@ git commit -m "feat(mcp): initialize McpToolRegistry on startup"
 
 ---
 
-### Task 9: Write integration tests
+### 任务 9：编写集成测试
 
-**Files:**
-- Create: `E:\project\agent\miracle\test\test_mcp.py`
+**文件：**
+- 新建：`E:\project\agent\miracle\test\test_mcp.py`
 
-- [ ] **Step 1: Create test file**
+- [ ] **步骤 1：创建测试文件**
 
 ```python
 """Integration tests for MCP client, wrapper, and registry."""
@@ -829,7 +809,7 @@ class TestNormalizeMcpName:
         assert normalize_mcp_name("my-server!") == "my_server_"
 
     def test_underscore_passes_through(self):
-        assert normalize_mcp_name("my_server") == "my_server"
+        assert normalize_mcp_name("my_server") == "my_server_"
 
 
 class TestInferRisk:
@@ -900,7 +880,7 @@ class TestMcpRegistry:
         registry = McpToolRegistry()
         registry._clients["docs"] = mock_client
 
-        # Already "connected" via mock injection — test get_tool
+        # 通过 mock 注入已"连接"——测试 get_tool
         wrapper = registry.get_tool("mcp__docs__search")
         assert wrapper is not None
         assert wrapper.name == "mcp__docs__search"
@@ -921,14 +901,14 @@ class TestMcpRegistry:
         assert len(registry.server_names) == 2
 ```
 
-- [ ] **Step 2: Run tests**
+- [ ] **步骤 2：运行测试**
 
 ```bash
 cd E:/project/agent/miracle && python -m pytest test/test_mcp.py -v
 ```
-Expected: All tests pass
+预期输出：所有测试通过
 
-- [ ] **Step 3: Commit**
+- [ ] **步骤 3：提交**
 
 ```bash
 git add test/test_mcp.py

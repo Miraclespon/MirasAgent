@@ -20,5 +20,5 @@ class BaseHook(ABC):
 
     @abstractmethod
     def events(self) -> dict[Event, Callable]:
-        """返回 {Event: handler_method} 映射，注册时由 HookRegistry 自动路由。"""
+        """返回 {Event: handler_method} 映射"""
         ...
